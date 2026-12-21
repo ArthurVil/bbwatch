@@ -40,7 +40,9 @@ htmlcov/
 .tox/
 .nox/
 
-# Runtime data
+# Runtime data (data/ holds private recordings and night history: this repo is public)
+/data/
+/docker/data/
 wav_segments/
 clips/
 screenshots/

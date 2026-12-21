@@ -76,7 +76,7 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 | `actions.py` | `AlertActions` — the alert side effects from `alerts.actions` (screenshot, clip, destination local/cloud/both), fixed at startup; creates no recorder when both are off |
 | `recording.py` | `Recorder` Protocol + `FFmpegRecorder` — captures frames/clips from the RTSP stream |
 | `motion.py` | `MotionDetector` — background thread reading RTSP/V4L2 frames, computes changed-pixel ratio; optional `zoom`/`offset_x`/`offset_y` crop the analysis ROI (before downscale) to raise effective sensitivity without affecting the streamed video |
-| `overlay_generator.py` | `OverlayGenerator` — background thread rendering matplotlib frames into a named pipe at `overlay_fps` |
+| `overlay_generator.py` | `OverlayGenerator` — background thread rendering frames with OpenCV into a named pipe at `overlay_fps` |
 | `overlay.py` | `OverlayController` — legacy file-symlink overlay (static images); still used for health-check status |
 | `watchdog.py` | `StreamWatchdog` — background thread polling go2rtc REST API; alerts when all viewers disconnect |
 | `notifier.py` | `Notifier` Protocol + `NtfyNotifier` — push notifications for the watchdog |
@@ -96,7 +96,7 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 - `docker/Dockerfile.dev` — x86_64 dev image (used for CI and local testing)
 - `docker/Dockerfile.rpi` — ARM64 cross-compiled image for Raspberry Pi deployment
 - `docker/docker-compose.yml` — full stack: `bbwatch` + `go2rtc` services; reads `HOST_VIDEO_DEVICE` and `HOST_AUDIO_SOURCE` from `config.yaml` via Makefile
-- `docker/go2rtc.yaml` — go2rtc stream config; **`-framerate N` in this file must match `alerts.overlay_fps` in `config.yaml`** (currently 15) or the overlay stream will drift
+- `deploy/go2rtc-host.yaml` — production go2rtc config; **`-framerate N` of the overlay pipe input in this file must match `alerts.overlay_fps` in `config.yaml`** (currently 10) or the overlay stream will drift
 
 ### Key constraints
 

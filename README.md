@@ -153,10 +153,10 @@ detection:
   min_active_ratio: 0.03     # % of segment that must be loud to trigger (default: 0.3)
 
 alerts:
-  trigger_high: 0.03         # Hysteresis: start alert above this
-  trigger_low: 0.015         # Hysteresis: stop alert below this
+  trigger_high: 0.02         # Hysteresis: start alert above this
+  trigger_low: 0.01          # Hysteresis: stop alert below this
   cooldown_s: 1.0            # Minimum time between alerts (default: 5.0)
-  overlay_fps: 15            # Must match -framerate in the go2rtc config (see Latency Tuning)
+  overlay_fps: 10            # Must match -framerate in the go2rtc config (see Latency Tuning)
 
 storage:
   max_size_mb: 1024.0        # Max disk usage for recordings
@@ -226,7 +226,7 @@ To achieve low-latency streaming (<1s delay):
 
 1. **Overlay FPS**: In `config.yaml`, set `alerts.overlay_fps` to a value that matches your go2rtc configuration.
    > [!IMPORTANT]
-   > The go2rtc config has a hardcoded `-framerate 15` for the overlay pipe input (`docker/go2rtc.yaml` and `deploy/go2rtc-host.yaml`). If you change `overlay_fps` in `config.yaml`, you MUST manually update the go2rtc config to match, or the stream may drift/lag.
+   > The go2rtc config has a hardcoded `-framerate` for the overlay pipe input: 10 in `deploy/go2rtc-host.yaml` (the shipped setup), 15 in `docker/go2rtc.yaml` (PC development). If you change `overlay_fps` in `config.yaml`, you MUST manually update the go2rtc config to match, or the stream may drift/lag.
 
 2. **Buffer Sizes**:
    - `motion.history_len`: Lower values (e.g., 5-20) reduce plotting history but improve perceived responsiveness of the graph.

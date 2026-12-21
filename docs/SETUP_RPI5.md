@@ -173,24 +173,29 @@ sudo systemctl restart go2rtc
 
 ### Config variants: with mic vs. video-only
 
-`deploy/go2rtc-host.yaml` ships with a `device_audio` stream (ALSA mic via
-`exec: ffmpeg … -f alsa`) that the `babycam` composite mixes in with `-c:a
-copy`. On a camera-only deployment (no mic wired up, or a deliberate
-video-only setup — see `BBWATCH_AUDIO_SOURCE=disabled` in `docker/.env`,
-described in `docker-compose.yml`), a hand-edited variant may be installed
-instead that drops the `device_audio:` stream entirely and the corresponding
-second `-i` / `-c:a copy` in the `babycam` composite.
+`babycam` has two go2rtc sources: the composited video, and the microphone
+through `deploy/babycam-audio.sh`. They are separate processes on purpose: the
+USB mic sometimes stops delivering samples without any error, and when it
+shared one `ffmpeg` with the video, that froze the live view too. The script
+restarts the capture after 5 s without new audio. The `device_audio` stream is
+only for testing the mic on its own; nothing in production reads it, and it
+should not be opened while `babycam` is running (the mic allows one reader).
+
+On a camera-only deployment (no mic, or a deliberate video-only setup — see
+`BBWATCH_AUDIO_SOURCE=disabled` in `docker/.env`, described in
+`docker-compose.yml`), remove the `babycam-audio.sh` line from `babycam` in the
+installed config.
 
 To check which variant is currently installed on the Pi:
 
 ```bash
-grep -A1 'device_audio:' /etc/go2rtc.yaml
+grep 'babycam-audio.sh {output}' /etc/go2rtc.yaml
 ```
 
 No output means the video-only variant is installed. Keep this in sync with
 the bbwatch side: going video-only in `/etc/go2rtc.yaml` without also setting
-`BBWATCH_AUDIO_SOURCE=disabled` in `docker/.env` leaves bbwatch retrying a
-mic-shaped RTSP audio stream that no longer carries audio.
+`BBWATCH_AUDIO_SOURCE=disabled` in `docker/.env` leaves bbwatch retrying an
+RTSP audio stream that no longer carries audio.
 
 ### Troubleshooting
 
@@ -302,10 +307,11 @@ When bbwatch starts on RPi5:
 
 ## Configuration
 
-- Video comes from go2rtc's host-native `rpicam-vid` exec stream
-  (`deploy/go2rtc-host.yaml`'s `device_video`), not a Docker-managed
-  camera source.
-- Audio comes from ALSA directly (`device_audio`'s `ffmpeg -f alsa`), not
+- Video comes from go2rtc's host-native `device_video` stream
+  (`deploy/go2rtc-host.yaml`), not a Docker-managed camera source. The
+  shipped config reads a USB camera with `ffmpeg -f v4l2`; the CSI camera
+  (`rpicam-vid`) variant is kept there, commented out.
+- Audio comes from ALSA directly (`deploy/babycam-audio.sh`), not
   PulseAudio — see "Config variants: with mic vs. video-only" above for
   the camera-only case.
 - bbwatch (in Docker) reaches both via go2rtc's RTSP streams; motion
@@ -315,7 +321,7 @@ When bbwatch starts on RPi5:
 ### Optional: Adjust resolution
 
 Resolution is set in `deploy/go2rtc-host.yaml`'s `device_video` stream
-(`rpicam-vid --width/--height`), not in a `docker/go2rtc.yaml` — see
+(`-video_size`, or `rpicam-vid --width/--height` for the CSI camera), not in a `docker/go2rtc.yaml` — see
 "Editing the config — two separate config surfaces" above: changing the
 *installed* `/etc/go2rtc.yaml` requires re-copying and restarting, not
 just editing the repo file.
