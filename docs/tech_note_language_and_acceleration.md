@@ -221,15 +221,11 @@ knowing the ceiling isn't the IMX500 alone.
      their phone. Fix direction: have `StreamWatchdog` (or a new component)
      probe `babycam`'s actual glass-to-glass latency and alert via the
      existing `Notifier` path when it crosses a threshold.
-   - **(Lower confidence, secondary)** the audio input's PTS is never reset
-     to the same epoch as the two video inputs (`setpts=PTS-STARTPTS` is
-     only applied to `[0:v]`/`[2:v]` in `deploy/go2rtc-host.yaml`, not the
-     audio track). Since `device_audio` runs continuously from boot while
-     `babycam` respawns (and re-zeros its video PTS) on every new viewer
-     connection, the AV timestamp gap could grow across reconnects over a
-     long session and contribute to muxer interleave stalls. Worth checking
-     via `ffprobe`/muxer logs during a long soak before treating as
-     confirmed.
+   - **(Superseded)** a possible audio/video timestamp gap growing across
+     viewer reconnects. It assumed `babycam` mixed in the long-running
+     `device_audio` stream. Audio is now a separate go2rtc source with its own
+     process (`deploy/babycam-audio.sh`), so the two no longer share a muxer.
+     Audio/video sync over a long session has not been measured since.
    - Minor, unrelated cleanup surfaced by the same review pass: `matplotlib`
      is now an unused dependency (`pyproject.toml`) after the
      dead-code-removal commit in `bbwatch/overlay_generator.py` deleted the
