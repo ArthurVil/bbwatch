@@ -10,13 +10,16 @@ streams:
   raw_video: 
     - rtsp://127.0.0.1:8554/device_video
 
-  # Combined stream with dynamic overlay - pulls from hardware and overlay pipe
+  # Combined stream with dynamic overlay - pulls from hardware and overlay pipe.
+  # eof_action=pass: if the camera input ends, ffmpeg exits and go2rtc
+  # relaunches it, instead of repeating the last camera frame forever under
+  # a live overlay (see the babycam comment in deploy/go2rtc-host.yaml).
   babycam:
     - "exec:ffmpeg -hide_banner -v error \
       -fflags nobuffer -flags low_delay -i rtsp://127.0.0.1:8554/device_video \
       -fflags nobuffer -flags low_delay -i rtsp://127.0.0.1:8554/device_audio \
       -f rawvideo -pixel_format rgba -video_size 640x480 -framerate 15 -i /app/data/overlays/overlay.pipe \
-      -filter_complex '[0:v]setpts=PTS-STARTPTS[v0];[2:v]setpts=PTS-STARTPTS[v2];[v0][v2]overlay=0:0:shortest=0:repeatlast=1' \
+      -filter_complex '[0:v]setpts=PTS-STARTPTS[v0];[2:v]setpts=PTS-STARTPTS[v2];[v0][v2]overlay=0:0:shortest=0:eof_action=pass' \
       -fps_mode cfr -r 15 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 \
       -c:a copy \
       -f rtsp {output}"
