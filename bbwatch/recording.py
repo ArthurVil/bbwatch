@@ -355,14 +355,25 @@ class FrameGrabber(Protocol):
 
 
 class FFmpegFrameGrabber:
-    """Grabs one downscaled greyscale frame from an RTSP stream with FFmpeg.
+    """Grabs one greyscale frame (downscaled, or a cropped region) from an RTSP stream with FFmpeg.
 
     Each grab is a short-lived FFmpeg process bounded by ``timeout_s``: it
     connects, decodes the first frame, scales it to ``width`` x ``height``
     grey and exits. Single-threaded decode keeps the CPU spike small.
     """
 
-    def __init__(self, width: int = 160, height: int = 90, timeout_s: float = 15.0) -> None:
+    def __init__(
+        self,
+        width: int = 160,
+        height: int = 90,
+        timeout_s: float = 15.0,
+        crop: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        """Grab a scaled frame (width x height), or with `crop` = (x, y, w, h)
+        the unscaled region of that size."""
+        self.crop = crop
+        if crop is not None:
+            width, height = crop[2], crop[3]
         self.width = width
         self.height = height
         self.timeout_s = timeout_s
@@ -373,9 +384,15 @@ class FFmpegFrameGrabber:
             "-rtsp_transport", "tcp", "-timeout", str(int(self.timeout_s * 1_000_000)),
             "-threads", "1", "-i", url,
             "-an", "-frames:v", "1",
-            "-vf", f"scale={self.width}:{self.height},format=gray",
+            "-vf", self._filter(),
             "-f", "rawvideo", "pipe:1",
         ]  # fmt: skip
+
+    def _filter(self) -> str:
+        if self.crop is not None:
+            x, y, w, h = self.crop
+            return f"crop={w}:{h}:{x}:{y},format=gray"
+        return f"scale={self.width}:{self.height},format=gray"
 
     def grab(self, url: str) -> np.ndarray:
         try:
