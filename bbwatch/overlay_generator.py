@@ -40,6 +40,10 @@ class OverlayGenerator:
     PLOT_WIDTH: int = 200
     PLOT_HEIGHT: int = 80
     MARGIN: int = 10
+    # Lowest pixel row the top-left text block (timestamp, info, latency)
+    # can reach, and the extra rows above the plot taken by its labels.
+    TEXT_BOTTOM_PX: int = 105
+    PLOT_LABEL_PX: int = 20
 
     # Colors (RGBA — matches FFmpeg's rawvideo pixel_format directly, so
     # generate_frame() never needs a BGRA->RGBA conversion pass over the
@@ -54,6 +58,8 @@ class OverlayGenerator:
     COLOR_LINE_AUDIO: tuple[int, int, int, int] = (0, 255, 255, 255)
     COLOR_TEXT_TIMESTAMP: tuple[int, int, int, int] = (255, 255, 255, 255)
     COLOR_TEXT_INFO: tuple[int, int, int, int] = (200, 200, 200, 255)
+    COLOR_BANNER_TEXT: tuple[int, int, int, int] = (255, 40, 40, 255)
+    COLOR_BANNER_BG: tuple[int, int, int, int] = (0, 0, 0, 200)
 
     def __init__(
         self,
@@ -95,7 +101,32 @@ class OverlayGenerator:
 
         # Current state
         self._state = OverlayState(False, False, 0.0, 0.0)
+        # Warning line drawn bottom-left (None = none). Set from other threads
+        # via set_banner(); read under _lock in generate_frame().
+        self._banner: str | None = None
         self._lock = threading.Lock()
+
+    @classmethod
+    def clear_band(cls, height: int) -> tuple[float, float]:
+        """Rows the overlay never draws on (except alert tints), as fractions.
+
+        The text block sits at the top and the plot and banner at the
+        bottom; everything between is plain (possibly tinted) camera. Used by
+        the live-picture check to compare only real camera pixels.
+
+        Returns:
+            (top, bottom) as fractions of the frame height, top < bottom.
+        """
+        top = cls.TEXT_BOTTOM_PX / height
+        bottom = (height - cls.PLOT_HEIGHT - cls.MARGIN - cls.PLOT_LABEL_PX) / height
+        if bottom - top < 0.2:  # tiny canvas: fall back to the middle third
+            return (1 / 3, 2 / 3)
+        return (top, bottom)
+
+    def set_banner(self, text: str | None) -> None:
+        """Show (or clear, with None) a warning line on the overlay. Thread-safe."""
+        with self._lock:
+            self._banner = text
 
     def update_state(
         self,
@@ -203,6 +234,13 @@ class OverlayGenerator:
 
         # Draw plot (OpenCV is much faster/stable for this overlay use-case than converting mpl figures)
         self._draw_plot_cv2(img)
+
+        with self._lock:
+            banner = self._banner
+        if banner:
+            y = self.height - 20
+            cv2.rectangle(img, (0, y - 28), (self.width - self.PLOT_WIDTH - 2 * self.MARGIN, y + 10), self.COLOR_BANNER_BG, -1)
+            cv2.putText(img, banner, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.8, self.COLOR_BANNER_TEXT, 2)
 
         return img
 
