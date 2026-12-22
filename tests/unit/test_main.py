@@ -445,27 +445,35 @@ class TestStreamHealthWiring:
         monitor.config.fake_hardware = False
         monitor.config.stream_health = StreamHealthConfig()
         monitor.config.alerts.stream_url = "rtsp://pi:8554/babycam"
-        monitor.config.alerts.overlay_height = 720
+        monitor.config.alerts.overlay_clock = False
+        monitor.config.alerts.enable_dynamic_overlay = True
         monitor.config.audio.device_index = "rtsp://pi:8554/babycam"
         monitor.config.watchdog.go2rtc_api_url = "http://pi:1984"
         monitor.config.watchdog.go2rtc_username = ""
         monitor.config.watchdog.go2rtc_password = ""
         return monitor
 
-    def test_compares_babycam_with_raw_video(self, health_monitor) -> None:
-        with patch("bbwatch.main.StreamHealthMonitor") as shm, patch("bbwatch.main.make_notifier"):
+    def test_reads_the_camera_clock_on_babycam(self, health_monitor) -> None:
+        with (
+            patch("bbwatch.main.StreamHealthMonitor") as shm,
+            patch("bbwatch.main.FFmpegFrameGrabber") as grabber,
+            patch("bbwatch.main.make_notifier"),
+        ):
             health_monitor._start_stream_health()
         kwargs = shm.call_args.kwargs
         assert kwargs["live_url"] == "rtsp://pi:8554/babycam"
-        assert kwargs["reference_url"] == "rtsp://pi:8554/raw_video"
         assert kwargs["config"].picture_check_enabled is True
+        assert grabber.call_args.kwargs["crop"] == StreamHealthConfig().clock_region
         shm.return_value.start.assert_called_once()
 
-    def test_explicit_motion_stream_url_is_the_reference(self, health_monitor) -> None:
-        health_monitor.config.motion.stream_url = "rtsp://pi:8554/raw_video_explicit"
+    def test_overlay_clock_on_disables_the_picture_check_loudly(self, health_monitor, log_capture) -> None:
+        """The overlay's own clock never stops: reading it would always say 'live'."""
+        health_monitor.config.alerts.overlay_clock = True
         with patch("bbwatch.main.StreamHealthMonitor") as shm, patch("bbwatch.main.make_notifier"):
             health_monitor._start_stream_health()
-        assert shm.call_args.kwargs["reference_url"] == "rtsp://pi:8554/raw_video_explicit"
+        assert shm.call_args.kwargs["config"].picture_check_enabled is False
+        assert shm.call_args.kwargs["config"].daily_restart_enabled is True
+        assert any(r.levelname == "ERROR" and "Picture check DISABLED" in r.getMessage() for r in log_capture)
 
     def test_disabled_by_config(self, health_monitor) -> None:
         health_monitor.config.stream_health.enabled = False
@@ -478,13 +486,6 @@ class TestStreamHealthWiring:
         with patch("bbwatch.main.StreamHealthMonitor") as shm:
             health_monitor._start_stream_health()
         shm.assert_not_called()
-
-    def test_no_camera_url_disables_picture_check_loudly(self, health_monitor, log_capture) -> None:
-        health_monitor.config.audio.device_index = 0  # local ALSA: no RTSP to derive raw_video from
-        with patch("bbwatch.main.StreamHealthMonitor") as shm, patch("bbwatch.main.make_notifier"):
-            health_monitor._start_stream_health()
-        assert shm.call_args.kwargs["config"].picture_check_enabled is False
-        assert any(r.levelname == "ERROR" and "Picture check DISABLED" in r.getMessage() for r in log_capture)
 
     def test_frozen_verdict_drives_the_overlay_banner(self, health_monitor) -> None:
         health_monitor._overlay_generator = MagicMock()

@@ -40,10 +40,6 @@ class OverlayGenerator:
     PLOT_WIDTH: int = 200
     PLOT_HEIGHT: int = 80
     MARGIN: int = 10
-    # Lowest pixel row the top-left text block (timestamp, info, latency)
-    # can reach, and the extra rows above the plot taken by its labels.
-    TEXT_BOTTOM_PX: int = 105
-    PLOT_LABEL_PX: int = 20
 
     # Colors (RGBA — matches FFmpeg's rawvideo pixel_format directly, so
     # generate_frame() never needs a BGRA->RGBA conversion pass over the
@@ -110,23 +106,6 @@ class OverlayGenerator:
         # via set_banner(); read under _lock in generate_frame().
         self._banner: str | None = None
         self._lock = threading.Lock()
-
-    @classmethod
-    def clear_band(cls, height: int) -> tuple[float, float]:
-        """Rows the overlay never draws on (except alert tints), as fractions.
-
-        The text block sits at the top and the plot and banner at the
-        bottom; everything between is plain (possibly tinted) camera. Used by
-        the live-picture check to compare only real camera pixels.
-
-        Returns:
-            (top, bottom) as fractions of the frame height, top < bottom.
-        """
-        top = cls.TEXT_BOTTOM_PX / height
-        bottom = (height - cls.PLOT_HEIGHT - cls.MARGIN - cls.PLOT_LABEL_PX) / height
-        if bottom - top < 0.2:  # tiny canvas: fall back to the middle third
-            return (1 / 3, 2 / 3)
-        return (top, bottom)
 
     def set_banner(self, text: str | None) -> None:
         """Show (or clear, with None) a warning line on the overlay. Thread-safe."""
