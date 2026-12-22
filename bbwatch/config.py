@@ -390,6 +390,23 @@ class StreamHealthConfig(StrictModel):
         return v
 
 
+class ActivityConfig(StrictModel):
+    """Activity recorder: sound, motion, alert state and camera mode, all day.
+
+    One row every interval_s to data_dir/<directory>/YYYY-MM-DD.csv (gzipped
+    once the day is over, deleted after keep_days) and a per-minute summary
+    to <directory>/minutes/YYYY-MM.csv, kept forever. Buffered in memory and
+    appended every flush_interval_s (SD-card wear). See
+    bbwatch/activity_recorder.py.
+    """
+
+    enabled: bool = Field(default=True)
+    directory: Path = Field(default=Path("activity"))
+    interval_s: float = Field(default=0.5, ge=0.1, le=60.0)
+    flush_interval_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    keep_days: int = Field(default=60, ge=1, le=3650)
+
+
 class BBWatchConfig(BaseSettings):
     """Main configuration for bbwatch."""
 
@@ -407,6 +424,7 @@ class BBWatchConfig(BaseSettings):
     host: HostConfig = Field(default_factory=HostConfig)
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     stream_health: StreamHealthConfig = Field(default_factory=StreamHealthConfig)
+    activity: ActivityConfig = Field(default_factory=ActivityConfig)
 
     # Runtime options
     log_level: str = Field(default="INFO")
@@ -507,6 +525,13 @@ class BBWatchConfig(BaseSettings):
                         "outbox_dir": base / self.alerts.outbox_dir
                         if not self.alerts.outbox_dir.is_absolute()
                         else self.alerts.outbox_dir,
+                    }
+                ),
+                "activity": self.activity.model_copy(
+                    update={
+                        "directory": base / self.activity.directory
+                        if not self.activity.directory.is_absolute()
+                        else self.activity.directory,
                     }
                 ),
             }
