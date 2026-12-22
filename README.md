@@ -2,7 +2,7 @@
 
 **FOSS Baby Monitor with cry detection and visual alerts**
 
-A fully open-source baby monitor built for Raspberry Pi. The production setup runs on a Raspberry Pi 5 with the Raspberry Pi AI Camera (Sony IMX500, CSI) at 1080p@10fps — see [docs/camera.md](docs/camera.md) — but plain USB webcams remain supported. Features real-time cry detection using DSP (no cloud, no ML required), visual overlay alerts, and automatic disk management.
+A fully open-source baby monitor built for Raspberry Pi. The production setup runs on a Raspberry Pi 5 with a USB webcam with IR night vision (MJPEG 1280x720, streamed at 10 fps — see `deploy/go2rtc-host.yaml`); the Raspberry Pi AI Camera (Sony IMX500, CSI) remains supported — see [docs/camera.md](docs/camera.md). Features real-time cry detection using DSP (no cloud, no ML required), visual overlay alerts, and automatic disk management.
 
 > [!CAUTION]
 > **SAFETY DISCLAIMER**: BBWatch is a hobby project software and is **NOT** a certified medical device or a reliable safety device. It relies on complex software, network conditions, and consumer hardware which can fail at any time. **NEVER** rely solely on this software for the safety of your child. Always maintain direct supervision or use certified baby monitoring appliances as your primary safety tool.
