@@ -1,6 +1,8 @@
 # Raspberry Pi Deployment Guide
 
 This guide covers setting up **bbwatch** on a fresh Raspberry Pi (RPi 4 or 5 recommended).
+For the running appliance (Wi-Fi, IP reservation, `/etc/go2rtc.yaml`, host
+services, deploying updates, recovery), see [pi_host_setup.md](pi_host_setup.md).
 
 ## 1. Prerequisites
 - **Hardware**: Raspberry Pi 4 (2GB+), USB Webcam (with mic).
