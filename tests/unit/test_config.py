@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from bbwatch.config import (
+    AlertConfig,
     AudioConfig,
     BBWatchConfig,
     DetectionConfig,
@@ -279,3 +280,25 @@ class TestStreamHealthConfig:
         c = BBWatchConfig.from_yaml(p)
         assert c.stream_health.enabled is False
         assert c.stream_health.daily_restart_time == "17:30"
+
+
+def test_overlay_clock_defaults_on_and_shipped_config_uses_the_camera_clock():
+    assert AlertConfig().overlay_clock is True
+    shipped = BBWatchConfig.from_yaml(Path(__file__).parents[2] / "config.yaml")
+    assert shipped.alerts.overlay_clock is False
+
+
+class TestStreamHealthClockConfig:
+    def test_clock_region_from_yaml(self, tmp_path):
+        p = tmp_path / "c.yaml"
+        p.write_text("stream_health:\n  clock_region: [5, 6, 320, 50]\n")
+        assert BBWatchConfig.from_yaml(p).stream_health.clock_region == (5, 6, 320, 50)
+
+    @pytest.mark.parametrize("region", [(-1, 0, 300, 46), (0, 0, 4, 46), (0, 0, 300, 0)])
+    def test_bad_clock_region_rejected(self, region):
+        with pytest.raises(ValidationError):
+            StreamHealthConfig(clock_region=region)
+
+    def test_still_threshold_must_be_above_alive_threshold(self):
+        with pytest.raises(ValidationError):
+            StreamHealthConfig(alive_threshold=0.99, still_threshold=0.98)

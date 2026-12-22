@@ -155,6 +155,11 @@ class AlertConfig(StrictModel):
     # state next pass (bounded latency, some loss); False waits for the
     # reader, delivering every frame with no loss but unbounded latency.
     overlay_drop_stale_frames: bool = Field(default=True)
+    # Draw the date/time on the overlay. Set false when go2rtc stamps the
+    # camera clock on the camera picture instead (deploy/go2rtc-host.yaml):
+    # that clock stops when the picture freezes, the overlay's doesn't, and
+    # stream_health's picture check needs the camera clock alone.
+    overlay_clock: bool = Field(default=True)
 
     @field_validator("trigger_low")
     @classmethod
@@ -319,25 +324,26 @@ class StreamHealthConfig(StrictModel):
     daily_restart_enabled: bool = Field(default=True)
     daily_restart_time: str = Field(default="18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
-    # Frozen-picture check: compare one small frame of the watched stream
-    # (live_url, default alerts.stream_url = babycam) with one of the
-    # camera's own stream (reference_url, default the motion stream =
-    # raw_video). Catches a frozen camera picture under a live overlay,
-    # which byte counters can't see.
+    # Frozen-picture check: go2rtc stamps a clock on the camera picture
+    # (deploy/go2rtc-host.yaml); it stops when the picture freezes. Every
+    # interval, grab the clock region of the watched stream (live_url,
+    # default alerts.stream_url = babycam) and correlate it with the
+    # previous grab. Needs alerts.overlay_clock: false (else the overlay's
+    # own clock, which never stops, covers the camera clock).
     picture_check_enabled: bool = Field(default=True)
     picture_check_interval_s: float = Field(default=20.0, ge=5.0, le=600.0)
     live_url: str = Field(default="")
-    reference_url: str = Field(default="")
-    # Normalized correlation (-1..1) between the two pictures. Live pairs
-    # measured 0.95-0.99; a frozen picture vs the real scene measured -0.31.
-    match_threshold: float = Field(default=0.8, ge=-1.0, le=1.0)
-    # A check only counts as "frozen" when the watched picture is also
-    # unchanged since the previous check (correlation >= still_threshold):
-    # a picture that keeps changing is alive, even if it lags the camera.
+    # x, y, width, height of the camera clock in stream pixels; must match
+    # the drawtext position/size in deploy/go2rtc-host.yaml.
+    clock_region: tuple[int, int, int, int] = Field(default=(0, 0, 300, 46))
+    # Correlation of the clock region with the previous grab. Measured on
+    # day and night IR backgrounds: ticking clock (20 s apart) 0.90-0.93,
+    # stopped clock 0.9996+, no clock at all over a still room 0.98-0.99.
+    alive_threshold: float = Field(default=0.98, ge=-1.0, le=1.0)
     still_threshold: float = Field(default=0.995, ge=-1.0, le=1.0)
-    # Skip the comparison when the camera picture is nearly uniform
-    # (grey-level standard deviation below this): correlation is noise there.
-    min_contrast: float = Field(default=3.0, ge=0.0, le=128.0)
+    # Skip regions this flat (grey-level std), e.g. a black frame during a
+    # restart. The clock region measured 52-60.
+    min_contrast: float = Field(default=10.0, ge=0.0, le=128.0)
     frozen_after_checks: int = Field(default=3, ge=1, le=100)
     grab_timeout_s: float = Field(default=15.0, ge=1.0, le=120.0)
 
@@ -348,6 +354,24 @@ class StreamHealthConfig(StrictModel):
     restart_grace_s: float = Field(default=60.0, ge=0.0, le=600.0)
     frozen_message: str = Field(default="bbwatch: live picture FROZEN - restarting go2rtc")
     recovered_message: str = Field(default="bbwatch: live picture is moving again")
+
+    @field_validator("clock_region")
+    @classmethod
+    def clock_region_has_size(cls, v: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """x, y >= 0 and a non-empty width/height."""
+        x, y, w, h = v
+        if x < 0 or y < 0 or w < 8 or h < 8:
+            raise ValueError(f"clock_region {v}: need x, y >= 0 and width, height >= 8")
+        return v
+
+    @field_validator("still_threshold")
+    @classmethod
+    def still_above_alive(cls, v: float, info: ValidationInfo) -> float:
+        """A stopped clock must correlate higher than a ticking one."""
+        alive = info.data.get("alive_threshold", 0.98)
+        if v <= alive:
+            raise ValueError(f"still_threshold ({v}) must be greater than alive_threshold ({alive})")
+        return v
 
 
 class BBWatchConfig(BaseSettings):

@@ -189,18 +189,19 @@ class BabyMonitor:
             LOGGER.info("Stream health skipped under --fake-hardware (no go2rtc)")
             return
         check_picture = sh.picture_check_enabled
-        live_url = sh.live_url or self.config.alerts.stream_url
-        reference_url = sh.reference_url or self._raw_video_url() or ""
-        if check_picture and not reference_url:
-            LOGGER.error("Picture check DISABLED: no camera stream URL (set stream_health.reference_url)")
+        if check_picture and self.config.alerts.overlay_clock and self.config.alerts.enable_dynamic_overlay:
+            # The overlay's clock never stops and sits on the camera clock:
+            # the check would always see a ticking clock (false reassurance).
+            LOGGER.error(
+                "Picture check DISABLED: it reads the camera clock stamped by go2rtc, but "
+                "alerts.overlay_clock is true (set it false and install deploy/go2rtc-host.yaml)"
+            )
             check_picture = False
         wd = self.config.watchdog
         self._stream_health = StreamHealthMonitor(
             config=sh.model_copy(update={"picture_check_enabled": check_picture}),
-            live_url=live_url,
-            reference_url=reference_url,
-            band=OverlayGenerator.clear_band(self.config.alerts.overlay_height),
-            grabber=FFmpegFrameGrabber(timeout_s=sh.grab_timeout_s),
+            live_url=sh.live_url or self.config.alerts.stream_url,
+            grabber=FFmpegFrameGrabber(timeout_s=sh.grab_timeout_s, crop=sh.clock_region),
             restarter=Go2rtcApi(wd.go2rtc_api_url, wd.go2rtc_username, wd.go2rtc_password),
             notifier=make_notifier(wd),
             on_frozen_change=self._on_picture_frozen,
@@ -312,6 +313,7 @@ class BabyMonitor:
                 history_len=self.config.motion.history_len,
                 latency_report_interval_s=self.config.latency_report_interval_s,
                 drop_stale_frames=self.config.alerts.overlay_drop_stale_frames,
+                draw_clock=self.config.alerts.overlay_clock,
             )
             self._overlay_generator.start()
         else:

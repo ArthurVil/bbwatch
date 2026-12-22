@@ -73,3 +73,10 @@ class TestMockFrameGrabber:
             g.grab("u")
         with pytest.raises(FrameGrabError):
             g.grab("other")
+
+
+def test_crop_mode_reads_the_region_unscaled() -> None:
+    g = FFmpegFrameGrabber(crop=(0, 4, 300, 46), timeout_s=5)
+    cmd = g.build_command("rtsp://h/babycam")
+    assert cmd[cmd.index("-vf") + 1] == "crop=300:46:0:4,format=gray"
+    assert (g.width, g.height) == (300, 46)

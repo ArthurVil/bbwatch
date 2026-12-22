@@ -40,10 +40,6 @@ class OverlayGenerator:
     PLOT_WIDTH: int = 200
     PLOT_HEIGHT: int = 80
     MARGIN: int = 10
-    # Lowest pixel row the top-left text block (timestamp, info, latency)
-    # can reach, and the extra rows above the plot taken by its labels.
-    TEXT_BOTTOM_PX: int = 105
-    PLOT_LABEL_PX: int = 20
 
     # Colors (RGBA — matches FFmpeg's rawvideo pixel_format directly, so
     # generate_frame() never needs a BGRA->RGBA conversion pass over the
@@ -70,6 +66,7 @@ class OverlayGenerator:
         history_len: int = 50,
         latency_report_interval_s: float = 10.0,
         drop_stale_frames: bool = True,
+        draw_clock: bool = True,
     ) -> None:
         """Initialize overlay generator.
 
@@ -85,6 +82,8 @@ class OverlayGenerator:
                 pass — bounded latency, some loss. False waits for the
                 reader instead, delivering every frame with no loss but
                 latency that grows unbounded if the reader falls behind.
+            draw_clock: Draw the date/time top-left. False when go2rtc
+                stamps the camera clock there instead.
         """
         self.pipe_path = Path(pipe_path)
         self.width = width
@@ -93,6 +92,8 @@ class OverlayGenerator:
         self.history_len = history_len
         self.running = False
         self.drop_stale_frames = drop_stale_frames
+        # False when go2rtc stamps the clock on the camera picture instead.
+        self.draw_clock = draw_clock
         self._latency = LatencyTracker("overlay", report_interval_s=latency_report_interval_s, track_drops=True)
 
         # History for plotting
@@ -105,23 +106,6 @@ class OverlayGenerator:
         # via set_banner(); read under _lock in generate_frame().
         self._banner: str | None = None
         self._lock = threading.Lock()
-
-    @classmethod
-    def clear_band(cls, height: int) -> tuple[float, float]:
-        """Rows the overlay never draws on (except alert tints), as fractions.
-
-        The text block sits at the top and the plot and banner at the
-        bottom; everything between is plain (possibly tinted) camera. Used by
-        the live-picture check to compare only real camera pixels.
-
-        Returns:
-            (top, bottom) as fractions of the frame height, top < bottom.
-        """
-        top = cls.TEXT_BOTTOM_PX / height
-        bottom = (height - cls.PLOT_HEIGHT - cls.MARGIN - cls.PLOT_LABEL_PX) / height
-        if bottom - top < 0.2:  # tiny canvas: fall back to the middle third
-            return (1 / 3, 2 / 3)
-        return (top, bottom)
 
     def set_banner(self, text: str | None) -> None:
         """Show (or clear, with None) a warning line on the overlay. Thread-safe."""
@@ -218,9 +202,10 @@ class OverlayGenerator:
             # Simple copy since base is empty
             img = tint
 
-        # Add timestamp
-        ts = time.strftime("%Y-%m-%d %H:%M:%S")
-        cv2.putText(img, ts, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, self.COLOR_TEXT_TIMESTAMP, 2)
+        # Add timestamp (unless go2rtc draws the camera clock in this spot)
+        if self.draw_clock:
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            cv2.putText(img, ts, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, self.COLOR_TEXT_TIMESTAMP, 2)
 
         with self._lock:
             info = f"Motion: {self._state.motion_level:.1f}%  Audio: {self._state.audio_level:.3f}"

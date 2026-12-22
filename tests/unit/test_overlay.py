@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
+from bbwatch.config import StreamHealthConfig
 from bbwatch.overlay_generator import OverlayGenerator
 
 
@@ -422,24 +423,17 @@ def test_run_loop_writes_full_frames_to_real_fifo(tmp_path):
         gen.thread.join(timeout=3.0)
 
 
-class TestClearBandAndBanner:
-    """The live-picture check compares only rows the overlay leaves untouched."""
+class TestClockRegionAndBanner:
+    """The picture check reads go2rtc's camera clock: the overlay must never draw over it."""
 
-    @pytest.mark.parametrize("height", [480, 720, 1080])
-    def test_overlay_draws_nothing_inside_the_clear_band(self, tmp_path, height) -> None:
-        width = height * 16 // 9
-        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=width, height=height, fps=10)
-        gen.update_state(False, False, 55.0, 0.05, latency_ms=12.0)  # text + plot lines drawn, no tint
+    def test_overlay_draws_nothing_in_the_camera_clock_region(self, tmp_path) -> None:
+        x, y, w, h = StreamHealthConfig().clock_region
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10, draw_clock=False)
+        gen.update_state(False, False, 55.5, 0.055, latency_ms=123.0)  # info + latency text, no tint
         gen.set_banner("LIVE PICTURE FROZEN - restarting video")
         frame = gen.generate_frame()
-        top, bottom = OverlayGenerator.clear_band(height)
-        band = frame[int(top * height) : int(bottom * height), :, 3]
-        assert band.max() == 0, "overlay pixels inside the clear band"
+        assert frame[y : y + h, x : x + w, 3].max() == 0, "overlay pixels inside the camera clock region"
         assert frame[:, :, 3].max() > 0  # sanity: the overlay did draw something
-        assert bottom - top > 0.5
-
-    def test_tiny_canvas_falls_back_to_middle_third(self) -> None:
-        assert OverlayGenerator.clear_band(150) == (1 / 3, 2 / 3)
 
     def test_banner_is_drawn_and_cleared(self, tmp_path) -> None:
         gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10)
@@ -449,3 +443,18 @@ class TestClearBandAndBanner:
         assert gen.generate_frame()[rows, :400, 3].max() > 0
         gen.set_banner(None)
         assert gen.generate_frame()[rows, :400, 3].max() == 0
+
+
+class TestOverlayClock:
+    """The clock can move to the camera picture (stamped by go2rtc)."""
+
+    CLOCK = (slice(0, 40), slice(0, 300))
+
+    def test_clock_drawn_by_default(self, tmp_path) -> None:
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10)
+        assert gen.generate_frame()[self.CLOCK][..., 3].max() > 0
+
+    def test_no_clock_when_the_camera_draws_it(self, tmp_path) -> None:
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10, draw_clock=False)
+        gen.update_state(False, False, 55.0, 0.05, latency_ms=12.0)
+        assert gen.generate_frame()[self.CLOCK][..., 3].max() == 0
