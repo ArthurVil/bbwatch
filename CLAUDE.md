@@ -80,7 +80,7 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 | `overlay.py` | `OverlayController` — legacy file-symlink overlay (static images); still used for health-check status |
 | `watchdog.py` | `StreamWatchdog` — background thread polling go2rtc REST API; alerts when all viewers disconnect |
 | `notifier.py` | `Notifier` Protocol + `NtfyNotifier` — push notifications for the watchdog |
-| `stream_health.py` | `StreamHealthMonitor` — background thread: daily go2rtc restart (`stream_health.daily_restart_time`, default 18:00) and frozen-picture check (babycam vs raw_video correlation over the overlay-free rows; frozen → ERROR, notifier, overlay banner, rate-limited go2rtc restart) |
+| `stream_health.py` | `StreamHealthMonitor` — background thread: daily go2rtc restart (`stream_health.daily_restart_time`, default 18:00) and frozen-picture check: reads the camera clock go2rtc stamps on the camera picture (`deploy/camera-clock.txt`, needs `alerts.overlay_clock: false`) and flags it when it stops changing → ERROR, notifier, overlay banner, rate-limited go2rtc restart |
 | `go2rtc_api.py` | `StreamRestarter` Protocol + `Go2rtcApi` — go2rtc control via `POST /api/restart` (no sudo) |
 | `storage.py` | `StorageManager` — background thread enforcing `max_size_mb` by deleting oldest WAV segments |
 | `latency.py` | `StageTimer`/`LatencyTracker` — per-pipeline stage timing (pickup/process/etc.); DEBUG per-pass, aggregated INFO summaries on `latency_report_interval_s`; used by `detector.py`, `motion.py`, `overlay_generator.py` |
