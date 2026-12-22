@@ -11,6 +11,7 @@ from watchdog.observers import Observer
 from watchdog.observers.api import BaseObserver
 
 from bbwatch import __version__
+from bbwatch.activity_recorder import ActivityRecorder
 from bbwatch.alert import AlertManager
 from bbwatch.capture import SlidingWindowCapture
 from bbwatch.config import BBWatchConfig, get_default_config_path
@@ -89,6 +90,7 @@ class BabyMonitor:
         self._alert_manager: AlertManager | None = None
         self._watchdog: StreamWatchdog | None = None
         self._stream_health: StreamHealthMonitor | None = None
+        self._activity: ActivityRecorder | None = None
         self._running = False
 
         # Detected hardware sources
@@ -218,6 +220,19 @@ class BabyMonitor:
             self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restarting video")
         else:
             self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restart go2rtc")
+
+    def _record_activity(self, motion_level: float) -> None:
+        """Main loop: feed the activity recorder (in-memory only, no I/O)."""
+        if self._activity is None:
+            return
+        am = self._alert_manager
+        self._activity.observe(
+            sound=am.current_intensity if am else 0.0,
+            motion=motion_level,
+            alert=am.current_state.value if am else "",
+            source=am.trigger_source if am else None,
+            camera=self._motion_detector.camera_mode if self._motion_detector else None,
+        )
 
     @staticmethod
     def _select_source(sources: list[AudioSource | VideoSource], name: str) -> AudioSource | VideoSource | None:
@@ -364,6 +379,12 @@ class BabyMonitor:
 
         self._start_stream_health()
 
+        if self.config.activity.enabled:
+            self._activity = ActivityRecorder(self.config.activity)
+            self._activity.start()
+        else:
+            LOGGER.info("Activity recorder disabled by config")
+
         self._running = True
         LOGGER.info("Baby monitor started successfully")
 
@@ -374,6 +395,13 @@ class BabyMonitor:
         if self._stream_health:
             self._stream_health.stop()
             self._stream_health = None
+
+        if self._activity is not None:
+            try:
+                self._activity.stop()
+            except Exception as e:
+                LOGGER.error(f"Error stopping activity recorder: {e}")
+            self._activity = None
 
         if self._watchdog:
             self._watchdog.stop()
@@ -449,6 +477,8 @@ class BabyMonitor:
                     if self._alert_manager:
                         self._alert_manager.process_motion(motion_detected, sample_id=motion_seq)
 
+                self._record_activity(motion_level)
+
                 # --- Update Dynamic Data ---
                 if self._overlay_generator and self._running:
                     # Get audio level and cry status (audio only: motion has its own indicator)
@@ -489,6 +519,8 @@ class BabyMonitor:
                         LOGGER.error("Live picture UNHEALTHY: frozen camera picture under a live overlay")
                     if self._alert_manager and (rec_err := self._alert_manager.recording_error):
                         LOGGER.error(f"Clip recording UNHEALTHY: last clip failed — {rec_err}")
+                    if self._activity and not self._activity.is_healthy():
+                        LOGGER.error("Activity recorder UNHEALTHY: thread dead or cannot write (monitoring unaffected)")
 
                 time.sleep(0.05)  # 20Hz — responsive overlay state updates
 

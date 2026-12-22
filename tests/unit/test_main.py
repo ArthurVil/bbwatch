@@ -78,6 +78,7 @@ def monitor(mock_components, tmp_path):
         config_inst.motion.stream_url = ""  # Real default: derive from audio URL (a bare MagicMock is truthy)
         config_inst.watchdog.enabled = False
         config_inst.stream_health.enabled = False
+        config_inst.activity.enabled = False
 
         mon = BabyMonitor(config_path=Path("dummy.yaml"))
         return mon
@@ -493,3 +494,37 @@ class TestStreamHealthWiring:
         health_monitor._overlay_generator.set_banner.assert_called_with("LIVE PICTURE FROZEN - restarting video")
         health_monitor._on_picture_frozen(False)
         health_monitor._overlay_generator.set_banner.assert_called_with(None)
+
+
+class TestActivityWiring:
+    def test_main_loop_feeds_the_recorder(self, monitor) -> None:
+        monitor._activity = MagicMock()
+        monitor._alert_manager = MagicMock(current_intensity=0.2, trigger_source="audio")
+        monitor._alert_manager.current_state.value = "triggered"
+        monitor._motion_detector = MagicMock(camera_mode="ir")
+        monitor._record_activity(3.5)
+        monitor._activity.observe.assert_called_once_with(
+            sound=0.2, motion=3.5, alert="triggered", source="audio", camera="ir"
+        )
+
+    def test_recorder_started_when_enabled(self, monitor) -> None:
+        monitor.config.activity.enabled = True
+        with patch("bbwatch.main.ActivityRecorder") as ar:
+            monitor.start()
+        ar.return_value.start.assert_called_once()
+        monitor.stop()
+        ar.return_value.stop.assert_called_once()
+
+    def test_unhealthy_recorder_is_logged(self, monitor, mock_components, log_capture) -> None:
+        monitor.config.fake_hardware = True
+        mock_components["motion"].return_value.get_motion_sample.return_value = (0, 0.0)
+        mock_components["motion"].return_value.is_healthy.return_value = True
+        mock_components["capture"].return_value.is_running.return_value = True
+        mock_components["alert"].return_value.recording_error = None
+        monitor.config.activity.enabled = True
+        with patch("bbwatch.main.ActivityRecorder") as ar:
+            ar.return_value.is_healthy.return_value = False
+            with patch("bbwatch.main.time.time", side_effect=_health_check_time_sequence()):
+                with patch("bbwatch.main.time.sleep", side_effect=KeyboardInterrupt):
+                    monitor.run()
+        assert any("Activity recorder UNHEALTHY" in r.getMessage() for r in log_capture if r.levelno == logging.ERROR)
