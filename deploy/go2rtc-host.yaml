@@ -167,6 +167,17 @@ streams:
     #   unaltered, so the live view keeps working without the overlay. The
     #   missing clock is the visible sign that bbwatch is down.
     #
+    # Camera clock: drawtext on [0:v] stamps the date/time onto each CAMERA
+    # frame, before the overlay goes on top. It only advances when a real
+    # camera frame arrives, so if the camera picture freezes, the clock
+    # freezes with it (the overlay's own clock kept ticking over the frozen
+    # picture on 2026-12-22). It replaces the overlay clock
+    # (alerts.overlay_clock: false in config.yaml), and bbwatch's picture
+    # check (stream_health) reads it: a clock that stops changing = frozen.
+    # The template lives in deploy/camera-clock.txt (a file avoids escaping
+    # ':' through YAML, go2rtc's arg parser and the filtergraph).
+    # Position/size must match stream_health.clock_region in config.py.
+    #
     # Audio is captured by its own exec (second entry) rather than via the
     # device_audio stream above: nothing published through this go2rtc
     # version (1.9.14) as AAC over RTSP ever reaches a consumer — the exec
@@ -183,7 +194,7 @@ streams:
     - "exec:ffmpeg -hide_banner -nostats -v error \
       -fflags nobuffer -flags low_delay -rtsp_transport tcp -timeout 5000000 -i rtsp://127.0.0.1:8554/device_video \
       -f rawvideo -pixel_format rgba -video_size 1280x720 -framerate 10 -i /home/kanai/bbwatch/data/overlays/overlay.pipe \
-      -filter_complex '[0:v]setpts=PTS-STARTPTS[v0];[1:v]setpts=PTS-STARTPTS[v1];[v0][v1]overlay=0:0:shortest=0:eof_action=pass,scale=out_range=tv,format=yuv420p' \
+      -filter_complex '[0:v]setpts=PTS-STARTPTS,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile=/home/kanai/bbwatch/deploy/camera-clock.txt:x=10:y=12:fontsize=26:fontcolor=white:borderw=2:bordercolor=black@0.6[v0];[1:v]setpts=PTS-STARTPTS[v1];[v0][v1]overlay=0:0:shortest=0:eof_action=pass,scale=out_range=tv,format=yuv420p' \
       -fps_mode cfr -r 10 -c:v libx264 -preset ultrafast -tune zerolatency \
       -crf 28 -maxrate 1500k -bufsize 1500k -g 10 -an \
       -f rtsp {output}"
