@@ -3,9 +3,10 @@
 import enum
 import logging
 from pathlib import Path
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOGGER = logging.getLogger(__name__)
@@ -374,6 +375,66 @@ class StreamHealthConfig(StrictModel):
         return v
 
 
+NotifyPriority = Literal["min", "low", "default", "high", "urgent"]
+HHMM_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class NotificationsConfig(StrictModel):
+    """Text notifications to the parents' phones through a local ntfy server.
+
+    Sending never happens on a hot path: callers only queue a message
+    (bounded, oldest dropped first); one background thread does the HTTP
+    calls, each with a timeout. When delivery keeps failing, the overlay
+    shows a banner. Text only, never images or sound. See
+    docs/phone_notifications.md.
+    """
+
+    enabled: bool = Field(default=False)
+    # Topic URL on the local ntfy server, e.g. http://192.168.1.75:8090/<topic>.
+    # Set by docker-compose.yml from RPI_HOST / NTFY_TOPIC in docker/.env.
+    ntfy_url: str = Field(default="")
+    title: str = Field(default="bbwatch")
+    timeout_s: float = Field(default=5.0, ge=0.5, le=30.0)
+    queue_size: int = Field(default=20, ge=1, le=1000)
+    # A message not delivered after this long is dropped: a cry alert
+    # arriving 10 minutes late is misleading.
+    max_age_s: float = Field(default=300.0, ge=10.0, le=86400.0)
+    # Retry a failed delivery after 2, 4, 8 ... s, capped here.
+    retry_max_s: float = Field(default=60.0, ge=1.0, le=3600.0)
+    # Consecutive failed deliveries/probes before the overlay banner shows.
+    failures_before_banner: int = Field(default=2, ge=1, le=100)
+    # While idle, check the server is up this often (GET /v1/health), so a
+    # dead server shows on the overlay before an alert needs it.
+    probe_interval_s: float = Field(default=300.0, ge=10.0, le=86400.0)
+
+    # What is sent. Rate limits are per kind.
+    sound_alert: bool = Field(default=True)
+    sound_priority: NotifyPriority = Field(default="high")
+    sound_min_interval_s: float = Field(default=120.0, ge=0.0, le=86400.0)
+    sound_message: str = Field(default="Sound alert: possible crying")
+    motion_alert: bool = Field(default=True)
+    motion_priority: NotifyPriority = Field(default="default")
+    motion_min_interval_s: float = Field(default=600.0, ge=0.0, le=86400.0)
+    motion_message: str = Field(default="Sustained movement in the bed")
+    # Frozen picture, video stalled, no viewers (stream health / watchdog).
+    stream_problems: bool = Field(default=True)
+    stream_priority: NotifyPriority = Field(default="high")
+    # The last viewer leaving the live view (watchdog). Off: it happens
+    # every time the parents close the app.
+    viewer_disconnect_alert: bool = Field(default=False)
+    # A daily message proving the path works, before bedtime.
+    daily_test_enabled: bool = Field(default=True)
+    daily_test_time: str = Field(default="19:30", pattern=HHMM_PATTERN)
+    daily_test_message: str = Field(default="Daily test: phone notifications are working")
+
+    @model_validator(mode="after")
+    def url_when_enabled(self) -> "NotificationsConfig":
+        """Enabled needs an http(s) topic URL."""
+        if self.enabled and not self.ntfy_url.startswith(("http://", "https://")):
+            raise ValueError(f"notifications.enabled needs an http(s) ntfy_url, got {self.ntfy_url!r}")
+        return self
+
+
 class BBWatchConfig(BaseSettings):
     """Main configuration for bbwatch."""
 
@@ -391,6 +452,7 @@ class BBWatchConfig(BaseSettings):
     host: HostConfig = Field(default_factory=HostConfig)
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     stream_health: StreamHealthConfig = Field(default_factory=StreamHealthConfig)
+    notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
 
     # Runtime options
     log_level: str = Field(default="INFO")

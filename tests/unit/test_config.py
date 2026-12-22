@@ -302,3 +302,9 @@ class TestStreamHealthClockConfig:
     def test_still_threshold_must_be_above_alive_threshold(self):
         with pytest.raises(ValidationError):
             StreamHealthConfig(alive_threshold=0.99, still_threshold=0.98)
+
+
+def test_shipped_config_has_notifications_off_until_ntfy_is_installed():
+    cfg = BBWatchConfig.from_yaml(Path(__file__).parents[2] / "config.yaml")
+    assert cfg.notifications.enabled is False
+    assert cfg.notifications.daily_test_time == "19:30"
