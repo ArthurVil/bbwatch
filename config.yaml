@@ -130,3 +130,17 @@ host:
 #   ntfy_url: ""               # e.g. https://ntfy.sh/my-topic
 #   webhook_url: ""            # e.g. http://homeassistant.local:8123/api/webhook/xyz
 #   alert_message: "bbwatch: viewer disconnected from stream"
+
+# === Phone notifications (local ntfy server, no internet) ===
+# Text only. Needs the ntfy service (docker compose --profile ntfy) and the
+# ntfy app on the phone: see docs/phone_notifications.md. The topic URL comes
+# from docker-compose.yml (RPI_HOST + NTFY_TOPIC in docker/.env).
+# Sending never blocks the live view or the alerts: messages are queued and
+# sent by a background thread; failures show as an overlay banner.
+notifications:
+  enabled: false
+  sound_alert: true            # possible crying (priority high, max 1 per 2 min)
+  motion_alert: true           # sustained movement (priority default, max 1 per 10 min)
+  stream_problems: true        # frozen picture, video stalled, no viewers
+  daily_test_enabled: true     # proves the path works before bedtime
+  daily_test_time: "19:30"

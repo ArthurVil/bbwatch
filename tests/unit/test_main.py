@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from bbwatch.config import StreamHealthConfig
+from bbwatch.config import NotificationsConfig, StreamHealthConfig
 from bbwatch.main import BabyMonitor
 
 
@@ -78,6 +78,7 @@ def monitor(mock_components, tmp_path):
         config_inst.motion.stream_url = ""  # Real default: derive from audio URL (a bare MagicMock is truthy)
         config_inst.watchdog.enabled = False
         config_inst.stream_health.enabled = False
+        config_inst.notifications = NotificationsConfig()  # disabled
 
         mon = BabyMonitor(config_path=Path("dummy.yaml"))
         return mon
@@ -427,7 +428,7 @@ class TestHealthCheck:
         mock_components["capture"].return_value.is_running.return_value = True
         mock_components["alert"].return_value.recording_error = None
 
-        with patch("bbwatch.main.StreamWatchdog") as wd, patch("bbwatch.main.make_notifier"):
+        with patch("bbwatch.main.StreamWatchdog") as wd:
             wd.return_value.video_stalled = True
             with patch("bbwatch.main.time.time", side_effect=_health_check_time_sequence()):
                 with patch("bbwatch.main.time.sleep", side_effect=KeyboardInterrupt):
@@ -457,7 +458,6 @@ class TestStreamHealthWiring:
         with (
             patch("bbwatch.main.StreamHealthMonitor") as shm,
             patch("bbwatch.main.FFmpegFrameGrabber") as grabber,
-            patch("bbwatch.main.make_notifier"),
         ):
             health_monitor._start_stream_health()
         kwargs = shm.call_args.kwargs
@@ -469,7 +469,7 @@ class TestStreamHealthWiring:
     def test_overlay_clock_on_disables_the_picture_check_loudly(self, health_monitor, log_capture) -> None:
         """The overlay's own clock never stops: reading it would always say 'live'."""
         health_monitor.config.alerts.overlay_clock = True
-        with patch("bbwatch.main.StreamHealthMonitor") as shm, patch("bbwatch.main.make_notifier"):
+        with patch("bbwatch.main.StreamHealthMonitor") as shm:
             health_monitor._start_stream_health()
         assert shm.call_args.kwargs["config"].picture_check_enabled is False
         assert shm.call_args.kwargs["config"].daily_restart_enabled is True
@@ -493,3 +493,67 @@ class TestStreamHealthWiring:
         health_monitor._overlay_generator.set_banner.assert_called_with("LIVE PICTURE FROZEN - restarting video")
         health_monitor._on_picture_frozen(False)
         health_monitor._overlay_generator.set_banner.assert_called_with(None)
+
+
+class TestNotificationsWiring:
+    """One queued notifier shared by alerts, stream health and the watchdog."""
+
+    @pytest.fixture
+    def notif_monitor(self, monitor):
+        monitor.config.notifications = NotificationsConfig(enabled=True, ntfy_url="http://pi:8090/topic")
+        monitor._overlay_generator = MagicMock()
+        yield monitor
+        if monitor._queued_notifier is not None:
+            monitor._queued_notifier.stop(timeout_s=0.1)
+
+    def test_disabled_sends_nothing(self, monitor) -> None:
+        monitor._start_notifications()
+        assert monitor._queued_notifier is None and monitor._alert_notifications is None
+
+    def test_enabled_builds_queue_alerts_and_stream_priority(self, notif_monitor) -> None:
+        with patch("bbwatch.main.QueuedNotifier") as qn:
+            notif_monitor._start_notifications()
+        qn.return_value.start.assert_called_once()
+        assert notif_monitor._alert_notifications is not None
+        notif_monitor._stream_notifier.send("frozen")
+        qn.return_value.send.assert_called_once_with("frozen", "high")
+
+    def test_stream_problems_off(self, notif_monitor) -> None:
+        notif_monitor.config.notifications = NotificationsConfig(
+            enabled=True, ntfy_url="http://pi:8090/t", stream_problems=False
+        )
+        with patch("bbwatch.main.QueuedNotifier") as qn:
+            notif_monitor._start_notifications()
+        notif_monitor._stream_notifier.send("frozen")
+        qn.return_value.send.assert_not_called()
+
+    def test_alert_inputs_reach_the_notifications(self, notif_monitor) -> None:
+        notif_monitor._alert_manager = MagicMock(audio_active=True, trigger_source="both")
+        notif_monitor._alert_notifications = MagicMock()
+        notif_monitor._update_alert_notifications()
+        kwargs = notif_monitor._alert_notifications.update.call_args.kwargs
+        assert kwargs["sound_hot"] is True and kwargs["motion_hot"] is True
+
+    def test_failing_notifier_shows_banner_and_logs_error(self, notif_monitor, log_capture) -> None:
+        notif_monitor._queued_notifier = MagicMock()
+        notif_monitor._queued_notifier.is_healthy.return_value = False
+        notif_monitor._queued_notifier.last_error = "ntfy http://pi:8090/…: refused"
+        notif_monitor._check_notifier_health()
+        notif_monitor._overlay_generator.set_banner.assert_called_with("PHONE ALERTS NOT DELIVERED - check ntfy")
+        assert any(r.levelname == "ERROR" and "notifications UNHEALTHY" in r.getMessage() for r in log_capture)
+        notif_monitor._queued_notifier.is_healthy.return_value = True
+        notif_monitor._check_notifier_health()
+        notif_monitor._overlay_generator.set_banner.assert_called_with(None)
+
+    def test_frozen_picture_banner_wins_over_notifier_banner(self, notif_monitor) -> None:
+        notif_monitor._notify_failing = True
+        notif_monitor._on_picture_frozen(True)
+        notif_monitor._overlay_generator.set_banner.assert_called_with("LIVE PICTURE FROZEN - restarting video")
+        notif_monitor._on_picture_frozen(False)
+        notif_monitor._overlay_generator.set_banner.assert_called_with("PHONE ALERTS NOT DELIVERED - check ntfy")
+
+    def test_watchdog_disconnects_not_notified_by_default(self, notif_monitor) -> None:
+        notif_monitor.config.watchdog.enabled = True
+        with patch("bbwatch.main.StreamWatchdog") as wd, patch("bbwatch.main.QueuedNotifier"):
+            notif_monitor.start()
+        assert wd.call_args.kwargs["notify_disconnect"] is False
