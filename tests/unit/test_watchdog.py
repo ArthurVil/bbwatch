@@ -115,6 +115,15 @@ class TestViewerDisconnect:
         watchdog.check(snapshot(video=2, consumers=0), now=10.0)
         notifier.send.assert_called_once_with(config.alert_message)
 
+    def test_disconnect_notification_can_be_off_but_stalls_still_notify(self, config, notifier) -> None:
+        wd = StreamWatchdog(config, notifier, notify_disconnect=False)
+        wd.check(snapshot(video=1, consumers=2), now=0.0)
+        wd.check(snapshot(video=2, consumers=0), now=10.0)
+        notifier.send.assert_not_called()
+        wd.check(snapshot(video=3, consumers=1), now=20.0)
+        wd.check(snapshot(video=3, consumers=1), now=45.0)
+        notifier.send.assert_called_once_with(config.video_stall_message)
+
     def test_no_alert_on_first_sample(self, watchdog, notifier) -> None:
         watchdog.check(snapshot(video=1, consumers=0), now=0.0)
         notifier.send.assert_not_called()

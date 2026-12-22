@@ -44,15 +44,17 @@ def video_bytes(stream: dict[str, Any]) -> int | None:
 class StreamWatchdog:
     """Background thread that alerts on viewer disconnects and frozen video."""
 
-    def __init__(self, config: WatchdogConfig, notifier: Notifier) -> None:
+    def __init__(self, config: WatchdogConfig, notifier: Notifier, notify_disconnect: bool = True) -> None:
         """Initialize the watchdog.
 
         Args:
             config: Poll interval, target stream, and go2rtc API credentials.
             notifier: Sink for the alerts (see `notifier.py`).
+            notify_disconnect: Also notify when the last viewer leaves (always logged).
         """
         self._config = config
         self._notifier = notifier
+        self._notify_disconnect = notify_disconnect
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_count: int | None = None  # None = not yet sampled; avoids false alert on startup
@@ -100,7 +102,8 @@ class StreamWatchdog:
         count = len(stream.get("consumers") or [])
         if self._last_count is not None and self._last_count > 0 and count == 0:
             LOGGER.info(f"Viewer disconnected from '{self._config.stream_name}'")
-            self._notifier.send(self._config.alert_message)
+            if self._notify_disconnect:
+                self._notifier.send(self._config.alert_message)
         self._last_count = count
 
         self._check_video(video_bytes(stream), count, now)
