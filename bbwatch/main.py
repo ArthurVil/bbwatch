@@ -312,6 +312,7 @@ class BabyMonitor:
                 history_len=self.config.motion.history_len,
                 latency_report_interval_s=self.config.latency_report_interval_s,
                 drop_stale_frames=self.config.alerts.overlay_drop_stale_frames,
+                draw_clock=self.config.alerts.overlay_clock,
             )
             self._overlay_generator.start()
         else:

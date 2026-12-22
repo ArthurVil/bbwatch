@@ -48,6 +48,9 @@ alerts:
   overlay_fps: 10                  # Must match -framerate of the overlay pipe input in the go2rtc config
   overlay_width: 1280               # Must match video resolution AND -video_size in the go2rtc config
   overlay_height: 720               # (otherwise the overlay lands unscaled in a corner of the frame)
+  # The clock is stamped on the camera picture by go2rtc (deploy/go2rtc-host.yaml),
+  # so it stops if the picture freezes. true = bbwatch draws its own clock instead.
+  overlay_clock: false
   overlay_drop_stale_frames: true   # true: drop a frame if the pipe reader lags (bounded latency, some loss)
                                      # false: wait for the reader, no loss but latency can grow unbounded
 

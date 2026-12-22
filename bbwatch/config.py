@@ -155,6 +155,11 @@ class AlertConfig(StrictModel):
     # state next pass (bounded latency, some loss); False waits for the
     # reader, delivering every frame with no loss but unbounded latency.
     overlay_drop_stale_frames: bool = Field(default=True)
+    # Draw the date/time on the overlay. Set false when go2rtc stamps the
+    # camera clock on the camera picture instead (deploy/go2rtc-host.yaml):
+    # that clock stops when the picture freezes, the overlay's doesn't, and
+    # stream_health's picture check needs the camera clock alone.
+    overlay_clock: bool = Field(default=True)
 
     @field_validator("trigger_low")
     @classmethod

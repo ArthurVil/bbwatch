@@ -70,6 +70,7 @@ class OverlayGenerator:
         history_len: int = 50,
         latency_report_interval_s: float = 10.0,
         drop_stale_frames: bool = True,
+        draw_clock: bool = True,
     ) -> None:
         """Initialize overlay generator.
 
@@ -85,6 +86,8 @@ class OverlayGenerator:
                 pass — bounded latency, some loss. False waits for the
                 reader instead, delivering every frame with no loss but
                 latency that grows unbounded if the reader falls behind.
+            draw_clock: Draw the date/time top-left. False when go2rtc
+                stamps the camera clock there instead.
         """
         self.pipe_path = Path(pipe_path)
         self.width = width
@@ -93,6 +96,8 @@ class OverlayGenerator:
         self.history_len = history_len
         self.running = False
         self.drop_stale_frames = drop_stale_frames
+        # False when go2rtc stamps the clock on the camera picture instead.
+        self.draw_clock = draw_clock
         self._latency = LatencyTracker("overlay", report_interval_s=latency_report_interval_s, track_drops=True)
 
         # History for plotting
@@ -218,9 +223,10 @@ class OverlayGenerator:
             # Simple copy since base is empty
             img = tint
 
-        # Add timestamp
-        ts = time.strftime("%Y-%m-%d %H:%M:%S")
-        cv2.putText(img, ts, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, self.COLOR_TEXT_TIMESTAMP, 2)
+        # Add timestamp (unless go2rtc draws the camera clock in this spot)
+        if self.draw_clock:
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            cv2.putText(img, ts, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, self.COLOR_TEXT_TIMESTAMP, 2)
 
         with self._lock:
             info = f"Motion: {self._state.motion_level:.1f}%  Audio: {self._state.audio_level:.3f}"

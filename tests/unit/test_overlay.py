@@ -449,3 +449,18 @@ class TestClearBandAndBanner:
         assert gen.generate_frame()[rows, :400, 3].max() > 0
         gen.set_banner(None)
         assert gen.generate_frame()[rows, :400, 3].max() == 0
+
+
+class TestOverlayClock:
+    """The clock can move to the camera picture (stamped by go2rtc)."""
+
+    CLOCK = (slice(0, 40), slice(0, 300))
+
+    def test_clock_drawn_by_default(self, tmp_path) -> None:
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10)
+        assert gen.generate_frame()[self.CLOCK][..., 3].max() > 0
+
+    def test_no_clock_when_the_camera_draws_it(self, tmp_path) -> None:
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10, draw_clock=False)
+        gen.update_state(False, False, 55.0, 0.05, latency_ms=12.0)
+        assert gen.generate_frame()[self.CLOCK][..., 3].max() == 0

@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from bbwatch.config import (
+    AlertConfig,
     AudioConfig,
     BBWatchConfig,
     DetectionConfig,
@@ -279,3 +280,9 @@ class TestStreamHealthConfig:
         c = BBWatchConfig.from_yaml(p)
         assert c.stream_health.enabled is False
         assert c.stream_health.daily_restart_time == "17:30"
+
+
+def test_overlay_clock_defaults_on_and_shipped_config_uses_the_camera_clock():
+    assert AlertConfig().overlay_clock is True
+    shipped = BBWatchConfig.from_yaml(Path(__file__).parents[2] / "config.yaml")
+    assert shipped.alerts.overlay_clock is False
