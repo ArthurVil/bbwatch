@@ -286,6 +286,9 @@ class BabyMonitor:
                 latency_report_interval_s=self.config.latency_report_interval_s,
                 equalize_luminosity=self.config.motion.equalize_luminosity,
                 clahe_clip_limit=self.config.motion.clahe_clip_limit,
+                ir_saturation_below=self.config.motion.ir_saturation_below,
+                color_saturation_above=self.config.motion.color_saturation_above,
+                camera_mode_interval_s=self.config.motion.camera_mode_interval_s,
             )
             # zoom/offset/process_width have no effect on the video anyone
             # watches — only on the ROI MotionDetector analyzes internally.

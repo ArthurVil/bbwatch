@@ -207,6 +207,13 @@ class MotionConfig(StrictModel):
         description="Max analysis frame width after cropping; bounds CPU cost independent of zoom/source resolution",
     )
 
+    # Camera mode (IR vs color) from the frames motion detection already
+    # decodes: mean chroma saturation (0-~180, like ffmpeg signalstats
+    # SATAVG). Measured 2026-12-22: IR 0.0, daytime color ~15.
+    ir_saturation_below: float = Field(default=0.5, ge=0.0, le=180.0)
+    color_saturation_above: float = Field(default=1.5, ge=0.0, le=180.0)
+    camera_mode_interval_s: float = Field(default=0.5, ge=0.1, le=60.0)
+
     # Video input
     stream_url: str = Field(
         default="",
@@ -270,6 +277,15 @@ class MotionConfig(StrictModel):
         description="Bounds how steeply the frozen luminosity LUT stretches brightness (only used when "
         "equalize_luminosity is True) — higher amplifies sensor noise more on every frame",
     )
+
+    @field_validator("color_saturation_above")
+    @classmethod
+    def color_above_ir(cls, v: float, info: ValidationInfo) -> float:
+        """The hysteresis band must not be inverted."""
+        ir = info.data.get("ir_saturation_below", 0.5)
+        if v < ir:
+            raise ValueError(f"color_saturation_above ({v}) must be >= ir_saturation_below ({ir})")
+        return v
 
     @field_validator("blur_size")
     @classmethod

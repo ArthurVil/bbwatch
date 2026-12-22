@@ -37,6 +37,9 @@ class MotionDetector:
         latency_report_interval_s: float = 10.0,
         equalize_luminosity: bool = False,
         clahe_clip_limit: float = 2.0,
+        ir_saturation_below: float = 0.5,
+        color_saturation_above: float = 1.5,
+        camera_mode_interval_s: float = 0.5,
     ) -> None:
         """Initialize motion detector.
 
@@ -98,6 +101,12 @@ class MotionDetector:
                 measured 0% false motion on a synthetic dim/noisy-room
                 reproduction of the reported bug, both frozen and
                 recomputed per frame at that same limit.
+            ir_saturation_below / color_saturation_above: Camera mode
+                hysteresis on the mean chroma saturation (0-~180, the same
+                measure as ffmpeg signalstats SATAVG) of a 64 px wide copy
+                of the analysis frame. The camera's IR picture is exactly
+                grey (0.0 measured); the daytime color view ~15.
+            camera_mode_interval_s: How often the camera mode is measured.
         """
         self.device_index = device_index
         self.threshold = threshold
@@ -118,6 +127,16 @@ class MotionDetector:
 
         self._prev_gray: np.ndarray | None = None
         self._current_motion: float = 0.0
+
+        # Camera mode (IR = dark room, a necessary condition for sleep).
+        # "ir" | "color" | None (not measured yet); written by the process
+        # thread under _lock, read by the main loop.
+        self.ir_saturation_below = ir_saturation_below
+        self.color_saturation_above = color_saturation_above
+        self.camera_mode_interval_s = camera_mode_interval_s
+        self._camera_mode: str | None = None
+        self._saturation: float | None = None
+        self._mode_checked_at = float("-inf")
         # Incremented once per analysed frame, so pollers can count frames, not polls
         self._sample_seq: int = 0
         self._motion_history: deque[float] = deque(maxlen=history_len)
@@ -234,6 +253,10 @@ class MotionDetector:
             Tuple of (motion_percentage, is_motion_detected).
         """
         frame = self._crop_roi(frame)
+        now = time.monotonic()
+        if now - self._mode_checked_at >= self.camera_mode_interval_s:
+            self._mode_checked_at = now
+            self._update_camera_mode(frame)
         frame = self._resize_for_processing(frame)
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         if self.equalize_luminosity:
@@ -290,6 +313,54 @@ class MotionDetector:
             self._sample_seq += 1
 
         return motion_percent, motion_percent > self.motion_threshold_percent
+
+    @staticmethod
+    def chroma_saturation(frame: np.ndarray) -> float | None:
+        """Mean chroma saturation of a BGR frame, on a sparse ~64 px wide sample.
+
+        Same scale as ffmpeg signalstats SATAVG (BT.601 U/V distance from
+        grey). Plain numpy on about 64x36 pixels: negligible cost. None for
+        a single-channel frame (no color information at all).
+        """
+        if frame.ndim != 3 or frame.shape[2] < 3:
+            return None
+        step = max(1, frame.shape[1] // 64)
+        px = frame[::step, ::step, :3].reshape(-1, 3).astype(np.float32)
+        b, g, r = px[:, 0], px[:, 1], px[:, 2]
+        u = -0.168736 * r - 0.331264 * g + 0.5 * b
+        v = 0.5 * r - 0.418688 * g - 0.081312 * b
+        return float(np.hypot(u, v).mean())
+
+    def _update_camera_mode(self, frame: np.ndarray) -> None:
+        """Hysteresis between IR and color; logs changes."""
+        sat = self.chroma_saturation(frame)
+        if sat is None:
+            return
+        with self._lock:
+            old = self._camera_mode
+            new = old
+            if sat < self.ir_saturation_below:
+                new = "ir"
+            elif sat > self.color_saturation_above:
+                new = "color"
+            elif old is None:
+                new = "ir" if sat < (self.ir_saturation_below + self.color_saturation_above) / 2 else "color"
+            self._camera_mode = new
+            self._saturation = sat
+        if new != old:
+            LOGGER.info(f"Camera mode: {new.upper() if new else '?'} (saturation {sat:.2f})")
+
+    @property
+    def camera_mode(self) -> str | None:
+        """Current camera mode: "ir" (dark room), "color", or None before the first frame."""
+        with self._lock:
+            return self._camera_mode
+
+    @property
+    def saturation(self) -> float | None:
+        """Last measured chroma saturation (None before the first measurement)."""
+        with self._lock:
+            return self._saturation
 
     def get_current_motion(self) -> float:
         """Get the most recent motion percentage."""

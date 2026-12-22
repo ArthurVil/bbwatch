@@ -638,3 +638,55 @@ def test_motion_sample_sequence_increments_per_frame(motion_detector, mock_cv2):
     assert level == motion_detector.get_current_motion()
     # Re-reading without a new frame returns the same sequence number
     assert motion_detector.get_motion_sample()[0] == seq2
+
+
+class TestCameraMode:
+    """IR (dark room) vs color, from the frames motion detection decodes."""
+
+    @staticmethod
+    def frame(color: tuple[int, int, int], noise: float = 0.0, seed: int = 0) -> np.ndarray:
+        rng = np.random.default_rng(seed)
+        base = np.empty((360, 640, 3), dtype=np.float32)
+        base[:] = color
+        if noise:
+            base += rng.normal(0, noise, (360, 640, 1))  # luma noise only: still grey
+        return np.clip(base, 0, 255).astype(np.uint8)
+
+    def test_saturation_scale(self) -> None:
+        assert MotionDetector.chroma_saturation(self.frame((90, 90, 90), noise=20)) == pytest.approx(0.0, abs=0.01)
+        # A muted purple sheet like the crib's, in the day: well above 1.5
+        assert MotionDetector.chroma_saturation(self.frame((150, 110, 140))) > 10
+        assert MotionDetector.chroma_saturation(np.zeros((10, 10), dtype=np.uint8)) is None
+
+    def test_hysteresis_and_logging(self, log_capture) -> None:
+        d = MotionDetector(camera_mode_interval_s=0.0)
+        assert d.camera_mode is None
+        d._update_camera_mode(self.frame((80, 80, 80)))
+        assert d.camera_mode == "ir" and d.saturation == pytest.approx(0.0, abs=0.01)
+        d._update_camera_mode(self.frame((101, 100, 100)))  # ~1 inside the band: stays IR
+        assert d.camera_mode == "ir"
+        d._update_camera_mode(self.frame((150, 110, 140)))
+        assert d.camera_mode == "color"
+        d._update_camera_mode(self.frame((101, 100, 100)))  # inside the band: stays color
+        assert d.camera_mode == "color"
+        changes = [r.getMessage() for r in log_capture if r.getMessage().startswith("Camera mode")]
+        assert len(changes) == 2
+        assert changes[0] == "Camera mode: IR (saturation 0.00)" and changes[1].startswith("Camera mode: COLOR")
+
+    def test_measured_at_most_every_interval(self, mock_cv2) -> None:
+        d = MotionDetector(camera_mode_interval_s=3600.0)
+        mock_cv2.cvtColor.return_value = np.zeros((10, 10), dtype=np.uint8)
+        mock_cv2.GaussianBlur.return_value = np.zeros((10, 10), dtype=np.uint8)
+        with patch.object(d, "_update_camera_mode") as upd:
+            d.process_frame(self.frame((80, 80, 80)))
+            d._prev_gray = None  # skip differencing (cv2 is mocked)
+            d.process_frame(self.frame((80, 80, 80)))
+        assert upd.call_count == 1
+
+    def test_inverted_band_rejected(self) -> None:
+        from pydantic import ValidationError
+
+        from bbwatch.config import MotionConfig
+
+        with pytest.raises(ValidationError):
+            MotionConfig(ir_saturation_below=2.0, color_saturation_above=1.0)
