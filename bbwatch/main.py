@@ -18,7 +18,16 @@ from bbwatch.detector import SegmentHandler
 from bbwatch.go2rtc_api import Go2rtcApi
 from bbwatch.hardware_detector import HardwareDetector
 from bbwatch.motion import MotionDetector
-from bbwatch.notifier import make_notifier
+from bbwatch.notifications import AlertNotifications
+from bbwatch.notifier import (
+    FixedPriority,
+    Notifier,
+    NtfyTransport,
+    NullNotifier,
+    QueuedNotifier,
+    Transport,
+    make_transport,
+)
 from bbwatch.overlay import OverlayController
 from bbwatch.overlay_generator import OverlayGenerator
 from bbwatch.recording import FFmpegFrameGrabber
@@ -90,6 +99,17 @@ class BabyMonitor:
         self._watchdog: StreamWatchdog | None = None
         self._stream_health: StreamHealthMonitor | None = None
         self._running = False
+
+        # Notifications: one queued sender shared by every component, so no
+        # caller ever does network I/O (see bbwatch/notifier.py).
+        self._queued_notifier: QueuedNotifier | None = None
+        self._stream_notifier: Notifier = NullNotifier()
+        self._alert_notifications: AlertNotifications | None = None
+
+        # Overlay banner sources. Simple bools written by the stream-health
+        # thread / main loop; _refresh_banner() picks the text.
+        self._picture_frozen = False
+        self._notify_failing = False
 
         # Detected hardware sources
         self._audio_source: AudioSource | None = None
@@ -203,21 +223,87 @@ class BabyMonitor:
             live_url=sh.live_url or self.config.alerts.stream_url,
             grabber=FFmpegFrameGrabber(timeout_s=sh.grab_timeout_s, crop=sh.clock_region),
             restarter=Go2rtcApi(wd.go2rtc_api_url, wd.go2rtc_username, wd.go2rtc_password),
-            notifier=make_notifier(wd),
+            notifier=self._stream_notifier,
             on_frozen_change=self._on_picture_frozen,
         )
         self._stream_health.start()
 
-    def _on_picture_frozen(self, frozen: bool) -> None:
-        """Show/clear the frozen-picture banner (called from the stream-health thread)."""
+    def _start_notifications(self) -> None:
+        """Build the shared queued notifier and the alert notifications.
+
+        `notifications` (local ntfy) when enabled; otherwise the legacy
+        `watchdog.notifier` settings, if any; otherwise nothing is sent.
+        """
+        n = self.config.notifications
+        transport: Transport
+        if n.enabled:
+            transport = NtfyTransport(n.ntfy_url, timeout_s=n.timeout_s, title=n.title)
+        else:
+            legacy = make_transport(self.config.watchdog, timeout_s=n.timeout_s)
+            if legacy is None:
+                LOGGER.info("Phone notifications disabled by config")
+                return
+            transport = legacy
+        self._queued_notifier = QueuedNotifier(
+            transport,
+            queue_size=n.queue_size,
+            max_age_s=n.max_age_s,
+            retry_max_s=n.retry_max_s,
+            failures_before_unhealthy=n.failures_before_banner,
+            probe_interval_s=n.probe_interval_s,
+        )
+        self._queued_notifier.start()
+        if not n.enabled:
+            self._stream_notifier = self._queued_notifier
+            return
+        if n.stream_problems:
+            self._stream_notifier = FixedPriority(self._queued_notifier, n.stream_priority)
+        self._alert_notifications = AlertNotifications(n, self._queued_notifier)
+
+    def _refresh_banner(self) -> None:
+        """Show the most important warning on the overlay (frozen picture first)."""
         if self._overlay_generator is None:
             return
-        if not frozen:
-            self._overlay_generator.set_banner(None)
-        elif self.config.stream_health.auto_restart:
-            self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restarting video")
+        if self._picture_frozen:
+            if self.config.stream_health.auto_restart:
+                text: str | None = "LIVE PICTURE FROZEN - restarting video"
+            else:
+                text = "LIVE PICTURE FROZEN - restart go2rtc"
+        elif self._notify_failing:
+            text = "PHONE ALERTS NOT DELIVERED - check ntfy"
         else:
-            self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restart go2rtc")
+            text = None
+        self._overlay_generator.set_banner(text)
+
+    def _on_picture_frozen(self, frozen: bool) -> None:
+        """Show/clear the frozen-picture banner (called from the stream-health thread)."""
+        self._picture_frozen = frozen
+        self._refresh_banner()
+
+    def _check_notifier_health(self) -> None:
+        """Main-loop health check: failing notifications go on the overlay and the log."""
+        q = self._queued_notifier
+        if q is None:
+            return
+        failing = not q.is_healthy()
+        if failing:
+            LOGGER.error(f"Phone notifications UNHEALTHY: {q.last_error or 'notifier thread died'}")
+        if failing != self._notify_failing:
+            self._notify_failing = failing
+            if not failing:
+                LOGGER.info("Phone notifications healthy again")
+            self._refresh_banner()
+
+    def _update_alert_notifications(self) -> None:
+        """Main loop: queue phone notifications on new alerts (no I/O)."""
+        if self._alert_notifications is None or self._alert_manager is None:
+            return
+        source = self._alert_manager.trigger_source
+        self._alert_notifications.update(
+            sound_hot=self._alert_manager.audio_active,
+            motion_hot=source in ("motion", "both"),
+            now=time.monotonic(),
+        )
 
     @staticmethod
     def _select_source(sources: list[AudioSource | VideoSource], name: str) -> AudioSource | VideoSource | None:
@@ -355,8 +441,15 @@ class BabyMonitor:
         else:
             LOGGER.error("No audio source available — CRY DETECTION IS DISABLED for this run")
 
+        self._start_notifications()
+
         if self.config.watchdog.enabled:
-            self._watchdog = StreamWatchdog(self.config.watchdog, make_notifier(self.config.watchdog))
+            n = self.config.notifications
+            self._watchdog = StreamWatchdog(
+                self.config.watchdog,
+                self._stream_notifier,
+                notify_disconnect=n.viewer_disconnect_alert if n.enabled else True,
+            )
             self._watchdog.start()
 
         self._start_stream_health()
@@ -411,6 +504,11 @@ class BabyMonitor:
                 LOGGER.error(f"Error stopping storage: {e}")
             self._storage = None
 
+        if self._queued_notifier is not None:
+            self._queued_notifier.stop()
+            self._queued_notifier = None
+        self._alert_notifications = None
+
         self._running = False
         LOGGER.info("Baby monitor stopped")
 
@@ -445,6 +543,8 @@ class BabyMonitor:
                     motion_detected = motion_level > self.config.motion.motion_threshold_percent
                     if self._alert_manager:
                         self._alert_manager.process_motion(motion_detected, sample_id=motion_seq)
+
+                self._update_alert_notifications()
 
                 # --- Update Dynamic Data ---
                 if self._overlay_generator and self._running:
@@ -486,6 +586,7 @@ class BabyMonitor:
                         LOGGER.error("Live picture UNHEALTHY: frozen camera picture under a live overlay")
                     if self._alert_manager and (rec_err := self._alert_manager.recording_error):
                         LOGGER.error(f"Clip recording UNHEALTHY: last clip failed — {rec_err}")
+                    self._check_notifier_health()
 
                 time.sleep(0.05)  # 20Hz — responsive overlay state updates
 

@@ -377,13 +377,3 @@ def make_transport(config: WatchdogConfig, timeout_s: float = 5.0) -> Transport 
     if config.notifier == NotifierType.WEBHOOK and config.webhook_url:
         return WebhookTransport(config.webhook_url, timeout_s=timeout_s)
     return None
-
-
-def make_notifier(config: WatchdogConfig) -> Notifier:
-    """Started QueuedNotifier from the watchdog settings, or a no-op."""
-    transport = make_transport(config)
-    if transport is None:
-        return NullNotifier()
-    queued = QueuedNotifier(transport)
-    queued.start()
-    return queued
