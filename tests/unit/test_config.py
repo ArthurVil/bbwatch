@@ -11,6 +11,7 @@ from bbwatch.config import (
     DetectionConfig,
     MotionConfig,
     StorageConfig,
+    StreamHealthConfig,
 )
 
 
@@ -251,3 +252,30 @@ alerts:
         config = BBWatchConfig()
         assert config.log_level == "ERROR"
         assert config.fake_hardware is True
+
+
+class TestStreamHealthConfig:
+    def test_defaults_are_on(self):
+        c = StreamHealthConfig()
+        assert c.enabled and c.daily_restart_enabled and c.picture_check_enabled and c.auto_restart
+        assert c.daily_restart_time == "18:00"
+
+    @pytest.mark.parametrize("value", ["18:00", "00:00", "23:59", "07:05"])
+    def test_valid_restart_times(self, value):
+        assert StreamHealthConfig(daily_restart_time=value).daily_restart_time == value
+
+    @pytest.mark.parametrize("value", ["24:00", "18:60", "6pm", "8:00", "18:00:00", ""])
+    def test_invalid_restart_times_rejected(self, value):
+        with pytest.raises(ValidationError):
+            StreamHealthConfig(daily_restart_time=value)
+
+    def test_unknown_key_rejected(self):
+        with pytest.raises(ValidationError):
+            StreamHealthConfig(restart_at="18:00")
+
+    def test_can_be_disabled_from_yaml(self, tmp_path):
+        p = tmp_path / "c.yaml"
+        p.write_text("stream_health:\n  enabled: false\n  daily_restart_time: '17:30'\n")
+        c = BBWatchConfig.from_yaml(p)
+        assert c.stream_health.enabled is False
+        assert c.stream_health.daily_restart_time == "17:30"

@@ -305,6 +305,51 @@ class WatchdogConfig(StrictModel):
     video_recovered_message: str = Field(default="bbwatch: live video is flowing again")
 
 
+class StreamHealthConfig(StrictModel):
+    """Live-view health: daily go2rtc restart and frozen-picture check.
+
+    Talks to go2rtc through the API configured in `watchdog`
+    (go2rtc_api_url / credentials). See bbwatch/stream_health.py.
+    """
+
+    enabled: bool = Field(default=True)
+
+    # Restart go2rtc once a day at this local time (HH:MM), whatever is
+    # happening — a short (~15 s) gap in the live view, before bedtime.
+    daily_restart_enabled: bool = Field(default=True)
+    daily_restart_time: str = Field(default="18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+    # Frozen-picture check: compare one small frame of the watched stream
+    # (live_url, default alerts.stream_url = babycam) with one of the
+    # camera's own stream (reference_url, default the motion stream =
+    # raw_video). Catches a frozen camera picture under a live overlay,
+    # which byte counters can't see.
+    picture_check_enabled: bool = Field(default=True)
+    picture_check_interval_s: float = Field(default=20.0, ge=5.0, le=600.0)
+    live_url: str = Field(default="")
+    reference_url: str = Field(default="")
+    # Normalized correlation (-1..1) between the two pictures. Live pairs
+    # measured 0.95-0.99; a frozen picture vs the real scene measured -0.31.
+    match_threshold: float = Field(default=0.8, ge=-1.0, le=1.0)
+    # A check only counts as "frozen" when the watched picture is also
+    # unchanged since the previous check (correlation >= still_threshold):
+    # a picture that keeps changing is alive, even if it lags the camera.
+    still_threshold: float = Field(default=0.995, ge=-1.0, le=1.0)
+    # Skip the comparison when the camera picture is nearly uniform
+    # (grey-level standard deviation below this): correlation is noise there.
+    min_contrast: float = Field(default=3.0, ge=0.0, le=128.0)
+    frozen_after_checks: int = Field(default=3, ge=1, le=100)
+    grab_timeout_s: float = Field(default=15.0, ge=1.0, le=120.0)
+
+    # Restart go2rtc when the picture is frozen. Rate-limited; checks pause
+    # for restart_grace_s after any restart while the streams come back.
+    auto_restart: bool = Field(default=True)
+    min_restart_interval_s: float = Field(default=900.0, ge=60.0, le=86400.0)
+    restart_grace_s: float = Field(default=60.0, ge=0.0, le=600.0)
+    frozen_message: str = Field(default="bbwatch: live picture FROZEN - restarting go2rtc")
+    recovered_message: str = Field(default="bbwatch: live picture is moving again")
+
+
 class BBWatchConfig(BaseSettings):
     """Main configuration for bbwatch."""
 
@@ -321,6 +366,7 @@ class BBWatchConfig(BaseSettings):
     motion: MotionConfig = Field(default_factory=MotionConfig)
     host: HostConfig = Field(default_factory=HostConfig)
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
+    stream_health: StreamHealthConfig = Field(default_factory=StreamHealthConfig)
 
     # Runtime options
     log_level: str = Field(default="INFO")
