@@ -1,7 +1,9 @@
 """Video recording abstractions.
 
 Provides a Protocol for capturing frames and recording clips, with an
-FFmpegRecorder implementation that reads from an RTSP stream.
+FFmpegRecorder implementation that reads from an RTSP stream, and a
+FrameGrabber Protocol (FFmpegFrameGrabber) that returns one small grey
+frame in memory, used by the live-picture check in stream_health.py.
 
 Clips are written to a hidden ``.<name>.part`` file next to their final
 path and renamed into place only once FFmpeg exits, so anything consuming
@@ -18,6 +20,8 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
+
+import numpy as np
 
 LOGGER = logging.getLogger(__name__)
 
@@ -332,3 +336,82 @@ class MockRecorder:
 
     def last_error(self) -> str | None:
         return self.error
+
+
+class FrameGrabError(RuntimeError):
+    """A single-frame grab failed (stream unreachable, timeout, short read)."""
+
+
+class FrameGrabber(Protocol):
+    """Grabs one small greyscale frame from a video stream."""
+
+    def grab(self, url: str) -> np.ndarray:
+        """Return one frame as a (height, width) uint8 array.
+
+        Raises:
+            FrameGrabError: The frame could not be read.
+        """
+        ...
+
+
+class FFmpegFrameGrabber:
+    """Grabs one downscaled greyscale frame from an RTSP stream with FFmpeg.
+
+    Each grab is a short-lived FFmpeg process bounded by ``timeout_s``: it
+    connects, decodes the first frame, scales it to ``width`` x ``height``
+    grey and exits. Single-threaded decode keeps the CPU spike small.
+    """
+
+    def __init__(self, width: int = 160, height: int = 90, timeout_s: float = 15.0) -> None:
+        self.width = width
+        self.height = height
+        self.timeout_s = timeout_s
+
+    def build_command(self, url: str) -> list[str]:
+        return [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-rtsp_transport", "tcp", "-timeout", str(int(self.timeout_s * 1_000_000)),
+            "-threads", "1", "-i", url,
+            "-an", "-frames:v", "1",
+            "-vf", f"scale={self.width}:{self.height},format=gray",
+            "-f", "rawvideo", "pipe:1",
+        ]  # fmt: skip
+
+    def grab(self, url: str) -> np.ndarray:
+        try:
+            result = subprocess.run(
+                self.build_command(url),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=self.timeout_s,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise FrameGrabError(f"no frame from {url} within {self.timeout_s:.0f} s") from e
+        except OSError as e:
+            raise FrameGrabError(f"cannot run ffmpeg: {e}") from e
+        expected = self.width * self.height
+        if result.returncode != 0 or len(result.stdout) < expected:
+            err = result.stderr.decode(errors="replace").strip()[-300:]
+            raise FrameGrabError(
+                f"frame grab from {url} failed (exit {result.returncode}, {len(result.stdout)}/{expected} bytes): {err}"
+            )
+        return np.frombuffer(result.stdout[:expected], dtype=np.uint8).reshape(self.height, self.width)
+
+
+class MockFrameGrabber:
+    """Returns queued frames per URL, or raises FrameGrabError (tests, --fake-hardware)."""
+
+    def __init__(self, frames: dict[str, list[np.ndarray | Exception]] | None = None) -> None:
+        self.frames: dict[str, list[np.ndarray | Exception]] = frames or {}
+        self.calls: list[str] = []
+
+    def grab(self, url: str) -> np.ndarray:
+        self.calls.append(url)
+        queue = self.frames.get(url)
+        if not queue:
+            raise FrameGrabError(f"no frame queued for {url}")
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
