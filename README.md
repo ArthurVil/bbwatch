@@ -249,6 +249,7 @@ For other guides:
 - [Development Guide](docs/development.md): Setup, testing, and contribution workflows.
 - [Deployment Guide](docs/deployment.md): Step-by-step Raspberry Pi installation.
 - [RPi5 Setup](docs/SETUP_RPI5.md): Host-native go2rtc + Docker bbwatch walkthrough.
+- [Pi Host Setup](docs/pi_host_setup.md): Everything configured on the Pi outside the repo (Wi-Fi, `/etc/go2rtc.yaml`, host services, secrets), deploying updates and recovery.
 - [Camera Report](docs/camera.md): Raspberry Pi AI Camera (Sony IMX500) characteristics and constraints.
 - [Latency Report](docs/latency.md): Per-stage latency instrumentation and measured RPi5 numbers.
 
