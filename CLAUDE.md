@@ -58,7 +58,11 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
                ↓
           WebRTC/RTSP → Browser / Phone
                ↑
-        StreamWatchdog (go2rtc REST API) → Notifier (ntfy) when viewers drop to 0
+        StreamWatchdog (go2rtc REST API) → Notifier when video stalls
+
+AlertManager / StreamHealthMonitor / StreamWatchdog → QueuedNotifier.send() (queue only)
+                                              ↓  own thread, timeouts
+                                       local ntfy (compose profile `ntfy`) → Android phones (text only)
 ```
 
 ### Module responsibilities (`bbwatch/`)
@@ -79,7 +83,9 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 | `overlay_generator.py` | `OverlayGenerator` — background thread rendering frames with OpenCV into a named pipe at `overlay_fps` |
 | `overlay.py` | `OverlayController` — legacy file-symlink overlay (static images); still used for health-check status |
 | `watchdog.py` | `StreamWatchdog` — background thread polling go2rtc REST API; alerts when all viewers disconnect |
-| `notifier.py` | `Notifier` Protocol + `NtfyNotifier` — push notifications for the watchdog |
+| `notifier.py` | `Notifier` Protocol + `QueuedNotifier` (bounded queue, one delivery thread, retries, idle health probe, `is_healthy()`); `Transport` Protocol + `NtfyTransport`/`WebhookTransport`/`MockTransport`. `send()` never blocks — see `docs/notifications_study.md` |
+| `notifications.py` | `AlertNotifications` — called from the main loop: sound/motion alert edges → rate-limited phone messages, daily test message (`notifications` config); no I/O |
+| `daily.py` | `next_daily_time` — wall-clock scheduling for daily jobs (restart, test message) |
 | `stream_health.py` | `StreamHealthMonitor` — background thread: daily go2rtc restart (`stream_health.daily_restart_time`, default 18:00) and frozen-picture check: reads the camera clock go2rtc stamps on the camera picture (`deploy/camera-clock.txt`, needs `alerts.overlay_clock: false`) and flags it when it stops changing → ERROR, notifier, overlay banner, rate-limited go2rtc restart |
 | `go2rtc_api.py` | `StreamRestarter` Protocol + `Go2rtcApi` — go2rtc control via `POST /api/restart` (no sudo) |
 | `storage.py` | `StorageManager` — background thread enforcing `max_size_mb` by deleting oldest WAV segments |
