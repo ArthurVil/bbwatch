@@ -11,6 +11,8 @@ Hardware access goes through `typing.Protocol` interfaces with swappable impleme
 | `AudioSource` / `VideoSource` | `sources.py` | ALSA, RTSP, V4L2, RPiCamera, Mock |
 | `Recorder` | `recording.py` | `FFmpegRecorder` |
 | `Notifier` | `notifier.py` | `NtfyNotifier`, none |
+| `FrameGrabber` | `recording.py` | `FFmpegFrameGrabber`, `MockFrameGrabber` |
+| `StreamRestarter` | `go2rtc_api.py` | `Go2rtcApi`, `MockRestarter` |
 
 **Rules:**
 

@@ -15,11 +15,13 @@ from bbwatch.alert import AlertManager
 from bbwatch.capture import SlidingWindowCapture
 from bbwatch.config import BBWatchConfig, get_default_config_path
 from bbwatch.detector import SegmentHandler
+from bbwatch.go2rtc_api import Go2rtcApi
 from bbwatch.hardware_detector import HardwareDetector
 from bbwatch.motion import MotionDetector
 from bbwatch.notifier import make_notifier
 from bbwatch.overlay import OverlayController
 from bbwatch.overlay_generator import OverlayGenerator
+from bbwatch.recording import FFmpegFrameGrabber
 from bbwatch.sources import (
     ALSASource,
     AudioSource,
@@ -32,6 +34,7 @@ from bbwatch.sources import (
     VideoSource,
 )
 from bbwatch.storage import StorageManager
+from bbwatch.stream_health import StreamHealthMonitor
 from bbwatch.watchdog import StreamWatchdog
 
 LOGGER = logging.getLogger(__name__)
@@ -85,6 +88,7 @@ class BabyMonitor:
         self._motion_detector: MotionDetector | None = None
         self._alert_manager: AlertManager | None = None
         self._watchdog: StreamWatchdog | None = None
+        self._stream_health: StreamHealthMonitor | None = None
         self._running = False
 
         # Detected hardware sources
@@ -156,14 +160,63 @@ class BabyMonitor:
         # Option 3: RTSP restream. Explicit motion.stream_url wins; otherwise
         # derive the host from an RTSP audio URL (Docker mode). The explicit
         # form is required for camera-only deployments where audio is disabled.
-        if self.config.motion.stream_url:
-            sources.append(RTSPVideoSource(self.config.motion.stream_url))
-        elif isinstance(self.config.audio.device_index, str) and self.config.audio.device_index.startswith("rtsp://"):
-            raw_video_url = self.config.audio.device_index.rsplit("/", 1)[0] + "/raw_video"
+        raw_video_url = self._raw_video_url()
+        if raw_video_url:
             sources.append(RTSPVideoSource(raw_video_url))
 
         # No mock fallback outside --fake-hardware (see _discover_audio_sources).
         return sources
+
+    def _raw_video_url(self) -> str | None:
+        """The camera's own RTSP stream (no overlay), or None if unknown.
+
+        Explicit motion.stream_url wins; otherwise derived from an RTSP audio
+        URL (Docker mode: .../babycam -> .../raw_video).
+        """
+        if self.config.motion.stream_url:
+            return self.config.motion.stream_url
+        if isinstance(self.config.audio.device_index, str) and self.config.audio.device_index.startswith("rtsp://"):
+            return self.config.audio.device_index.rsplit("/", 1)[0] + "/raw_video"
+        return None
+
+    def _start_stream_health(self) -> None:
+        """Start the daily go2rtc restart / frozen-picture check, if configured."""
+        sh = self.config.stream_health
+        if not sh.enabled or not (sh.daily_restart_enabled or sh.picture_check_enabled):
+            LOGGER.info("Stream health disabled by config")
+            return
+        if self.config.fake_hardware:
+            LOGGER.info("Stream health skipped under --fake-hardware (no go2rtc)")
+            return
+        check_picture = sh.picture_check_enabled
+        live_url = sh.live_url or self.config.alerts.stream_url
+        reference_url = sh.reference_url or self._raw_video_url() or ""
+        if check_picture and not reference_url:
+            LOGGER.error("Picture check DISABLED: no camera stream URL (set stream_health.reference_url)")
+            check_picture = False
+        wd = self.config.watchdog
+        self._stream_health = StreamHealthMonitor(
+            config=sh.model_copy(update={"picture_check_enabled": check_picture}),
+            live_url=live_url,
+            reference_url=reference_url,
+            band=OverlayGenerator.clear_band(self.config.alerts.overlay_height),
+            grabber=FFmpegFrameGrabber(timeout_s=sh.grab_timeout_s),
+            restarter=Go2rtcApi(wd.go2rtc_api_url, wd.go2rtc_username, wd.go2rtc_password),
+            notifier=make_notifier(wd),
+            on_frozen_change=self._on_picture_frozen,
+        )
+        self._stream_health.start()
+
+    def _on_picture_frozen(self, frozen: bool) -> None:
+        """Show/clear the frozen-picture banner (called from the stream-health thread)."""
+        if self._overlay_generator is None:
+            return
+        if not frozen:
+            self._overlay_generator.set_banner(None)
+        elif self.config.stream_health.auto_restart:
+            self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restarting video")
+        else:
+            self._overlay_generator.set_banner("LIVE PICTURE FROZEN - restart go2rtc")
 
     @staticmethod
     def _select_source(sources: list[AudioSource | VideoSource], name: str) -> AudioSource | VideoSource | None:
@@ -304,12 +357,18 @@ class BabyMonitor:
             self._watchdog = StreamWatchdog(self.config.watchdog, make_notifier(self.config.watchdog))
             self._watchdog.start()
 
+        self._start_stream_health()
+
         self._running = True
         LOGGER.info("Baby monitor started successfully")
 
     def stop(self) -> None:
         """Stop all monitor components gracefully."""
         LOGGER.info("Stopping baby monitor...")
+
+        if self._stream_health:
+            self._stream_health.stop()
+            self._stream_health = None
 
         if self._watchdog:
             self._watchdog.stop()
@@ -419,6 +478,10 @@ class BabyMonitor:
                         LOGGER.error("Audio capture UNHEALTHY: FFmpeg not running — cry detection is down")
                     if self._watchdog and self._watchdog.video_stalled:
                         LOGGER.error("Live video UNHEALTHY: stream frozen — restart go2rtc (make restart)")
+                    if self._stream_health and not self._stream_health.is_alive():
+                        LOGGER.error("Stream health UNHEALTHY: its thread died — frozen live picture would go unnoticed")
+                    if self._stream_health and self._stream_health.picture_frozen:
+                        LOGGER.error("Live picture UNHEALTHY: frozen camera picture under a live overlay")
                     if self._alert_manager and (rec_err := self._alert_manager.recording_error):
                         LOGGER.error(f"Clip recording UNHEALTHY: last clip failed — {rec_err}")
 

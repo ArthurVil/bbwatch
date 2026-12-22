@@ -80,6 +80,16 @@ motion:
   equalize_luminosity: false
   clahe_clip_limit: 2.0              # Bounds noise amplification in the frozen LUT; higher = more amplification
 
+# Live-view health (bbwatch/stream_health.py). Uses the go2rtc API set in
+# `watchdog` (go2rtc_api_url). Other knobs: see StreamHealthConfig in config.py.
+stream_health:
+  enabled: true
+  daily_restart_enabled: true        # restart go2rtc every day at daily_restart_time
+  daily_restart_time: "18:00"        # local time, HH:MM
+  picture_check_enabled: true        # detect a frozen camera picture under a live overlay
+  picture_check_interval_s: 20
+  auto_restart: true                 # restart go2rtc when frozen (at most every 15 min)
+
 # Runtime options
 log_level: INFO
 fake_hardware: false

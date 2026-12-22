@@ -420,3 +420,32 @@ def test_run_loop_writes_full_frames_to_real_fifo(tmp_path):
     finally:
         gen.running = False
         gen.thread.join(timeout=3.0)
+
+
+class TestClearBandAndBanner:
+    """The live-picture check compares only rows the overlay leaves untouched."""
+
+    @pytest.mark.parametrize("height", [480, 720, 1080])
+    def test_overlay_draws_nothing_inside_the_clear_band(self, tmp_path, height) -> None:
+        width = height * 16 // 9
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=width, height=height, fps=10)
+        gen.update_state(False, False, 55.0, 0.05, latency_ms=12.0)  # text + plot lines drawn, no tint
+        gen.set_banner("LIVE PICTURE FROZEN - restarting video")
+        frame = gen.generate_frame()
+        top, bottom = OverlayGenerator.clear_band(height)
+        band = frame[int(top * height) : int(bottom * height), :, 3]
+        assert band.max() == 0, "overlay pixels inside the clear band"
+        assert frame[:, :, 3].max() > 0  # sanity: the overlay did draw something
+        assert bottom - top > 0.5
+
+    def test_tiny_canvas_falls_back_to_middle_third(self) -> None:
+        assert OverlayGenerator.clear_band(150) == (1 / 3, 2 / 3)
+
+    def test_banner_is_drawn_and_cleared(self, tmp_path) -> None:
+        gen = OverlayGenerator(pipe_path=tmp_path / "p", width=1280, height=720, fps=10)
+        rows = slice(720 - 48, 720 - 10)
+        assert gen.generate_frame()[rows, :400, 3].max() == 0
+        gen.set_banner("LIVE PICTURE FROZEN")
+        assert gen.generate_frame()[rows, :400, 3].max() > 0
+        gen.set_banner(None)
+        assert gen.generate_frame()[rows, :400, 3].max() == 0
