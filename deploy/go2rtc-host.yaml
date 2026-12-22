@@ -10,6 +10,16 @@
 #   sudo cp deploy/go2rtc.service /etc/systemd/system/go2rtc.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now go2rtc
 
+# exec: debug sends each exec process's stderr to the journal ("[exec] ..."
+# lines). Every ffmpeg below runs with -nostats and -loglevel error, so in
+# normal operation that is only one "run rtsp args=..." line per (re)launch;
+# what it buys is the reason a process died (e.g. "Error during demuxing:
+# Connection timed out" on babycam's camera input). Without it go2rtc logs
+# nothing about why a producer ended — the 2026-12-21/22 freezes left no trace.
+log:
+  level: info
+  exec: debug
+
 streams:
   # Active camera: USB UVC IR camera on /dev/video0 (temporary swap from the
   # CSI sensor — see the commented block below to restore it). The sensor
@@ -31,7 +41,7 @@ streams:
   # resampling to the exact target rate; see babycam's comment below for
   # the caveat this does NOT cover (a sustained average shortfall).
   device_video:
-    - "exec:ffmpeg -hide_banner -fflags nobuffer -flags low_delay -f v4l2 -input_format mjpeg -video_size 1280x720 -framerate 30 -i /dev/video0 -fps_mode cfr -r 10 -c:v libx264 -preset ultrafast -tune zerolatency -g 20 -f rtsp {output}#autostart"
+    - "exec:ffmpeg -hide_banner -nostats -loglevel error -fflags nobuffer -flags low_delay -f v4l2 -input_format mjpeg -video_size 1280x720 -framerate 30 -i /dev/video0 -fps_mode cfr -r 10 -c:v libx264 -preset ultrafast -tune zerolatency -g 20 -f rtsp {output}#autostart"
 
   # CSI camera via rpicam-vid (IMX500 AI Camera): 720p@10fps H.264. Disabled
   # while the USB camera above is active — swap it back in by commenting the
@@ -70,7 +80,7 @@ streams:
   # USB-audio mic ("Camera"). CARD=<name> form (not a numeric index) so this
   # survives future USB renumbering.
   device_audio:
-    - "exec:ffmpeg -hide_banner -fflags nobuffer -flags low_delay -f alsa -i plughw:CARD=Camera,DEV=0 -c:a pcm_mulaw -ar 8000 -ac 1 -f rtsp {output}"
+    - "exec:ffmpeg -hide_banner -nostats -loglevel error -fflags nobuffer -flags low_delay -f alsa -i plughw:CARD=Camera,DEV=0 -c:a pcm_mulaw -ar 8000 -ac 1 -f rtsp {output}"
 
   # Restream consumed by bbwatch motion detection (avoids the overlaid stream)
   raw_video:
@@ -170,7 +180,7 @@ streams:
     # quality, plenty for hearing a baby cry, and it's what most baby
     # monitors use anyway. device_audio is left defined above for
     # standalone testing, but nothing should depend on consuming it.
-    - "exec:ffmpeg -hide_banner -v error \
+    - "exec:ffmpeg -hide_banner -nostats -v error \
       -fflags nobuffer -flags low_delay -rtsp_transport tcp -timeout 5000000 -i rtsp://127.0.0.1:8554/device_video \
       -f rawvideo -pixel_format rgba -video_size 1280x720 -framerate 10 -i /home/kanai/bbwatch/data/overlays/overlay.pipe \
       -filter_complex '[0:v]setpts=PTS-STARTPTS[v0];[1:v]setpts=PTS-STARTPTS[v1];[v0][v1]overlay=0:0:shortest=0:eof_action=pass,scale=out_range=tv,format=yuv420p' \
