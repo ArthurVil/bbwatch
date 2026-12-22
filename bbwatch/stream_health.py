@@ -42,6 +42,7 @@ from collections.abc import Callable
 import numpy as np
 
 from bbwatch.config import StreamHealthConfig
+from bbwatch.daily import next_daily_time
 from bbwatch.go2rtc_api import StreamRestarter
 from bbwatch.notifier import Notifier
 from bbwatch.recording import FrameGrabber, FrameGrabError
@@ -50,19 +51,6 @@ LOGGER = logging.getLogger(__name__)
 
 # After this many consecutive failed grabs, log at ERROR (once) instead of WARNING.
 GRAB_FAILURES_BEFORE_ERROR = 3
-
-
-def next_daily_time(after: dt.datetime, hhmm: str) -> dt.datetime:
-    """First local datetime strictly after `after` whose clock time is `hhmm`.
-
-    `after` is naive local time. Computing from the calendar (not "+24 h")
-    keeps the restart at the same wall-clock time across DST changes.
-    """
-    hour, minute = (int(x) for x in hhmm.split(":"))
-    candidate = after.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= after:
-        candidate = (candidate + dt.timedelta(days=1)).replace(hour=hour, minute=minute)
-    return candidate
 
 
 def normalized_correlation(a: np.ndarray, b: np.ndarray) -> float | None:
