@@ -207,6 +207,13 @@ class MotionConfig(StrictModel):
         description="Max analysis frame width after cropping; bounds CPU cost independent of zoom/source resolution",
     )
 
+    # Camera mode (IR vs color) from the frames motion detection already
+    # decodes: mean chroma saturation (0-~180, like ffmpeg signalstats
+    # SATAVG). Measured 2026-12-22: IR 0.0, daytime color ~15.
+    ir_saturation_below: float = Field(default=0.5, ge=0.0, le=180.0)
+    color_saturation_above: float = Field(default=1.5, ge=0.0, le=180.0)
+    camera_mode_interval_s: float = Field(default=0.5, ge=0.1, le=60.0)
+
     # Video input
     stream_url: str = Field(
         default="",
@@ -270,6 +277,15 @@ class MotionConfig(StrictModel):
         description="Bounds how steeply the frozen luminosity LUT stretches brightness (only used when "
         "equalize_luminosity is True) — higher amplifies sensor noise more on every frame",
     )
+
+    @field_validator("color_saturation_above")
+    @classmethod
+    def color_above_ir(cls, v: float, info: ValidationInfo) -> float:
+        """The hysteresis band must not be inverted."""
+        ir = info.data.get("ir_saturation_below", 0.5)
+        if v < ir:
+            raise ValueError(f"color_saturation_above ({v}) must be >= ir_saturation_below ({ir})")
+        return v
 
     @field_validator("blur_size")
     @classmethod
@@ -374,6 +390,23 @@ class StreamHealthConfig(StrictModel):
         return v
 
 
+class ActivityConfig(StrictModel):
+    """Activity recorder: sound, motion, alert state and camera mode, all day.
+
+    One row every interval_s to data_dir/<directory>/YYYY-MM-DD.csv (gzipped
+    once the day is over, deleted after keep_days) and a per-minute summary
+    to <directory>/minutes/YYYY-MM.csv, kept forever. Buffered in memory and
+    appended every flush_interval_s (SD-card wear). See
+    bbwatch/activity_recorder.py.
+    """
+
+    enabled: bool = Field(default=True)
+    directory: Path = Field(default=Path("activity"))
+    interval_s: float = Field(default=0.5, ge=0.1, le=60.0)
+    flush_interval_s: float = Field(default=30.0, ge=1.0, le=600.0)
+    keep_days: int = Field(default=60, ge=1, le=3650)
+
+
 class BBWatchConfig(BaseSettings):
     """Main configuration for bbwatch."""
 
@@ -391,6 +424,7 @@ class BBWatchConfig(BaseSettings):
     host: HostConfig = Field(default_factory=HostConfig)
     watchdog: WatchdogConfig = Field(default_factory=WatchdogConfig)
     stream_health: StreamHealthConfig = Field(default_factory=StreamHealthConfig)
+    activity: ActivityConfig = Field(default_factory=ActivityConfig)
 
     # Runtime options
     log_level: str = Field(default="INFO")
@@ -491,6 +525,13 @@ class BBWatchConfig(BaseSettings):
                         "outbox_dir": base / self.alerts.outbox_dir
                         if not self.alerts.outbox_dir.is_absolute()
                         else self.alerts.outbox_dir,
+                    }
+                ),
+                "activity": self.activity.model_copy(
+                    update={
+                        "directory": base / self.activity.directory
+                        if not self.activity.directory.is_absolute()
+                        else self.activity.directory,
                     }
                 ),
             }

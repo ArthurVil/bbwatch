@@ -302,3 +302,8 @@ class TestStreamHealthClockConfig:
     def test_still_threshold_must_be_above_alive_threshold(self):
         with pytest.raises(ValidationError):
             StreamHealthConfig(alive_threshold=0.99, still_threshold=0.98)
+
+
+def test_shipped_config_records_activity():
+    cfg = BBWatchConfig.from_yaml(Path(__file__).parents[2] / "config.yaml")
+    assert cfg.activity.enabled is True and cfg.activity.interval_s == 0.5

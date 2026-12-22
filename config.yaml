@@ -130,3 +130,13 @@ host:
 #   ntfy_url: ""               # e.g. https://ntfy.sh/my-topic
 #   webhook_url: ""            # e.g. http://homeassistant.local:8123/api/webhook/xyz
 #   alert_message: "bbwatch: viewer disconnected from stream"
+
+# === Activity recorder (bbwatch/activity_recorder.py) ===
+# Sound and motion (average + peak), alert state and camera mode (IR/color)
+# every 0.5 s, all day: data_dir/activity/YYYY-MM-DD.csv (gzipped after the
+# day, kept 60 days) + per-minute summaries in activity/minutes/ (forever).
+# Raw material for sleep analysis; never affects monitoring.
+activity:
+  enabled: true
+  interval_s: 0.5
+  keep_days: 60
