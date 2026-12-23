@@ -88,7 +88,9 @@ streams:
 
   # Composite with the dynamic overlay FIFO written by the bbwatch container.
   # The FIFO path is the host bind mount of the container's /app/data.
-  # -framerate 10 MUST match alerts.overlay_fps in config.yaml.
+  # -framerate 10 should match alerts.overlay_fps in config.yaml. It only
+  # labels the pipe's frames: the two inputs are matched by arrival time (see
+  # "Picture/overlay sync" below), so a mismatch no longer drifts.
   #
   # Encoder settings (2026-11-17, phone playback froze ~1 s out of every 2):
   # - -r 10: device_video is 10 fps, so 15 fps output only encoded duplicates.
@@ -167,6 +169,33 @@ streams:
     #   unaltered, so the live view keeps working without the overlay. The
     #   missing clock is the visible sign that bbwatch is down.
     #
+    # Picture/overlay sync: settb=AVTB,setpts=RTCTIME-RTCSTART on BOTH inputs
+    # stamps each frame with the wall-clock time it reached the filter graph,
+    # so overlay pairs every camera frame with the overlay frame that arrived
+    # with it. It used to be setpts=PTS-STARTPTS, i.e. the overlay's frame
+    # COUNT (-framerate 10) against the camera's timestamps. That broke two
+    # ways (found 2026-12-23):
+    # - bbwatch writes ~9.98 fps, not 10.000 (measured from its pipe writes),
+    #   so the overlay's timeline falls 0.17 % behind real time, ~6 s per
+    #   hour. overlay then holds camera frames back to wait for it, the camera
+    #   read backs up, go2rtc drops device_video packets ("bad cseq",
+    #   "corrupted macroblock" from ~2 h after each start) and after ~3 h the
+    #   read stalls and ffmpeg exits (01:22, 04:30, 07:39 on the night of
+    #   2026-12-22). Before eof_action=pass that stall was the frozen picture;
+    #   it is also the 2026-07-11 "latency creeps to ~15 s" and the 2026-09-14
+    #   "wedged in the filtergraph sync" reports.
+    # - The camera input is opened (and buffered during probing) seconds
+    #   before the pipe, so its frame 0 is older than overlay frame 0: the
+    #   alert tint showed ~2 s before the movement it was about.
+    # Reproduced on the Pi with two copies of this pipeline and an overlay
+    # writer at 9.5 fps for 300 s: frame-count sync lagged by a growing ~15 s
+    # with 51 decode errors from ~3.5 min; arrival-time sync stayed flat with
+    # 0 errors. Caveat: RTCTIME is the wall clock, so a clock STEP moves both
+    # inputs at once: forward, ffmpeg fills the gap with duplicate frames (a
+    # short burst); backward, output pauses for the size of the step (the
+    # picture check restarts go2rtc if that lasts). timesyncd slews small
+    # offsets; it steps the clock mainly at the first sync after boot.
+    #
     # Camera clock: drawtext on [0:v] stamps the date/time onto each CAMERA
     # frame, before the overlay goes on top. It only advances when a real
     # camera frame arrives, so if the camera picture freezes, the clock
@@ -194,7 +223,7 @@ streams:
     - "exec:ffmpeg -hide_banner -nostats -v error \
       -fflags nobuffer -flags low_delay -rtsp_transport tcp -timeout 5000000 -i rtsp://127.0.0.1:8554/device_video \
       -f rawvideo -pixel_format rgba -video_size 1280x720 -framerate 10 -i /home/kanai/bbwatch/data/overlays/overlay.pipe \
-      -filter_complex '[0:v]setpts=PTS-STARTPTS,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile=/home/kanai/bbwatch/deploy/camera-clock.txt:x=10:y=12:fontsize=26:fontcolor=white:borderw=2:bordercolor=black@0.6[v0];[1:v]setpts=PTS-STARTPTS[v1];[v0][v1]overlay=0:0:shortest=0:eof_action=pass,scale=out_range=tv,format=yuv420p' \
+      -filter_complex '[0:v]settb=AVTB,setpts=RTCTIME-RTCSTART,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:textfile=/home/kanai/bbwatch/deploy/camera-clock.txt:x=10:y=12:fontsize=26:fontcolor=white:borderw=2:bordercolor=black@0.6[v0];[1:v]settb=AVTB,setpts=RTCTIME-RTCSTART[v1];[v0][v1]overlay=0:0:shortest=0:eof_action=pass,scale=out_range=tv,format=yuv420p' \
       -fps_mode cfr -r 10 -c:v libx264 -preset ultrafast -tune zerolatency \
       -crf 28 -maxrate 1500k -bufsize 1500k -g 10 -an \
       -f rtsp {output}"
