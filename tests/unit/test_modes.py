@@ -51,5 +51,6 @@ def test_screenshots_come_from_the_plain_camera_without_overlay() -> None:
     compose = (ROOT / "docker" / "docker-compose.yml").read_text()
     assert "BBWATCH_ALERTS__SNAPSHOT_URL=http://${RPI_HOST:-127.0.0.1}:1984/api/frame.jpeg?src=raw_video" in compose
     assert "BBWATCH_ALERTS__SCREENSHOT_STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/raw_video" in compose
+    assert "BBWATCH_ALERTS__SCREENSHOT_TIMESTAMP=true" in compose  # raw_video has no camera clock
     # clips keep the composited stream: it carries the mic audio
     assert "BBWATCH_ALERTS__STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/babycam" in compose

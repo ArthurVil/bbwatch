@@ -8,12 +8,15 @@ import http.server
 import subprocess
 import threading
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
+import numpy as np
 import pytest
 
-from bbwatch.recording import FFmpegRecorder
+from bbwatch.recording import FFmpegRecorder, stamp_datetime
 
 JPEG = b"\xff\xd8\xff\xe0" + b"x" * 100
 FFMPEG_JPEG = b"\xff\xd8ffmpeg"
@@ -146,3 +149,39 @@ class TestScreenshotStream:
         recorder = FFmpegRecorder("rtsp://h/babycam", screenshot_stream_url="rtsp://h/raw_video")
         cmd = recorder.build_command(tmp_path / ".a.mp4.part", 30)
         assert cmd[cmd.index("-i") + 1] == "rtsp://h/babycam"  # the one with the mic audio
+
+
+def _black_jpeg() -> bytes:
+    ok, buf = cv2.imencode(".jpg", np.zeros((720, 1280, 3), dtype=np.uint8))
+    assert ok
+    return buf.tobytes()
+
+
+class TestTimestamp:
+    WHEN = datetime(2026, 12, 24, 10, 15, 0)
+
+    def test_prints_the_time_top_left_only(self, shot: Path) -> None:
+        shot.write_bytes(_black_jpeg())
+        assert stamp_datetime(shot, self.WHEN) is True
+        img = cv2.imread(str(shot))
+        assert img[:50, :400].max() > 200  # white text in the clock corner
+        assert img[100:, :].max() < 40  # the rest of the picture untouched (JPEG noise only)
+
+    def test_unreadable_picture_is_kept_as_it_is(self, shot: Path, caplog) -> None:
+        shot.write_bytes(b"\xff\xd8 not really a jpeg")
+        assert stamp_datetime(shot, self.WHEN) is False
+        assert shot.read_bytes() == b"\xff\xd8 not really a jpeg"
+        assert "kept without" in caplog.text
+
+    def test_capture_frame_stamps_when_asked(self, server, shot: Path) -> None:
+        url, handler = server
+        handler.body = _black_jpeg()
+        FFmpegRecorder("rtsp://unused", snapshot_url=url, screenshot_timestamp=True).capture_frame(shot)
+        assert cv2.imread(str(shot))[:50, :400].max() > 200
+        assert list(shot.parent.iterdir()) == [shot]
+
+    def test_capture_frame_does_not_stamp_by_default(self, server, shot: Path) -> None:
+        url, handler = server
+        handler.body = _black_jpeg()
+        FFmpegRecorder("rtsp://unused", snapshot_url=url).capture_frame(shot)
+        assert shot.read_bytes() == handler.body

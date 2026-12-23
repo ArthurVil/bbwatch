@@ -155,6 +155,8 @@ class AlertConfig(StrictModel):
     # failed). Empty = stream_url. Home mode points both screenshot sources at
     # the plain camera (raw_video): no overlay tint on the evidence.
     screenshot_stream_url: str = Field(default="")
+    # Print the date and time on each screenshot (raw_video has no camera clock)
+    screenshot_timestamp: bool = Field(default=False)
 
     # Output directories
     clips_dir: Path = Field(default=Path("clips"))

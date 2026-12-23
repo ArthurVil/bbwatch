@@ -87,6 +87,7 @@ class AlertActions:
                     config.stream_url,
                     snapshot_url=config.snapshot_url,
                     screenshot_stream_url=config.screenshot_stream_url,
+                    screenshot_timestamp=config.screenshot_timestamp,
                 )
             )
 
