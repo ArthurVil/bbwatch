@@ -233,6 +233,13 @@ def test_rtsp_input_has_read_timeout(tmp_path):
     assert "alsa" not in cmd
 
 
+def test_rtsp_timeout_outlasts_on_demand_stream_start():
+    """Regression: go2rtc takes 4.5-6 s to start babycam when nobody is
+    watching it. A 5 s timeout made every reconnect fail before the stream
+    was ready, so sound detection never came back."""
+    assert RTSP_TIMEOUT_US >= 10_000_000
+
+
 def test_sliding_window_start_stop(tmp_path, mock_subprocess):
     swc = SlidingWindowCapture(
         device="hw:0,0",
