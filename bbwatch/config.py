@@ -151,6 +151,12 @@ class AlertConfig(StrictModel):
     # of ~3.5 s for an ffmpeg RTSP grab). Empty = ffmpeg on stream_url. Falls
     # back to ffmpeg when the URL fails.
     snapshot_url: str = Field(default="")
+    # RTSP stream for the ffmpeg screenshot grab (no snapshot_url, or it
+    # failed). Empty = stream_url. Home mode points both screenshot sources at
+    # the plain camera (raw_video): no overlay tint on the evidence.
+    screenshot_stream_url: str = Field(default="")
+    # Print the date and time on each screenshot (raw_video has no camera clock)
+    screenshot_timestamp: bool = Field(default=False)
 
     # Output directories
     clips_dir: Path = Field(default=Path("clips"))

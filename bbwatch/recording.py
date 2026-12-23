@@ -20,9 +20,11 @@ import subprocess
 import threading
 import urllib.request
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+import cv2
 import numpy as np
 
 LOGGER = logging.getLogger(__name__)
@@ -31,6 +33,8 @@ LOGGER = logging.getLogger(__name__)
 OnSaved = Callable[[Path], None]
 
 JPEG_MAGIC = b"\xff\xd8"
+STAMP_TEXT = (255, 255, 255)  # BGR white
+STAMP_OUTLINE = (0, 0, 0)
 # A 1280x720 frame is ~70-130 kB; anything far bigger is not a snapshot.
 MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024
 
@@ -154,10 +158,41 @@ class _Recording:
         self.stop_requested = False
 
 
+def stamp_datetime(path: Path, when: datetime) -> bool:
+    """Print ``YYYY-MM-DD HH:MM:SS`` top left on a JPEG, in place.
+
+    Same place and format as the camera clock go2rtc draws on babycam.
+    A file that can't be read or written is left as it is (the picture
+    matters more than the stamp): logged, returns False.
+    """
+    try:
+        img = cv2.imread(str(path))
+        if img is None:
+            LOGGER.warning(f"Could not read {path.name} to print the time on it; kept without")
+            return False
+        text = when.strftime("%Y-%m-%d %H:%M:%S")
+        for color, thickness in ((STAMP_OUTLINE, 5), (STAMP_TEXT, 2)):
+            cv2.putText(img, text, (10, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.9, color, thickness, cv2.LINE_AA)
+        if not cv2.imwrite(str(path), img, [cv2.IMWRITE_JPEG_QUALITY, 90]):
+            LOGGER.warning(f"Could not write the time on {path.name}; kept without")
+            return False
+        return True
+    except cv2.error as e:
+        LOGGER.warning(f"Could not print the time on {path.name} ({e}); kept without")
+        return False
+
+
 class FFmpegRecorder:
     """Records video from an RTSP stream via FFmpeg subprocesses."""
 
-    def __init__(self, stream_url: str, snapshot_url: str = "", snapshot_timeout_s: float = 5.0) -> None:
+    def __init__(
+        self,
+        stream_url: str,
+        snapshot_url: str = "",
+        snapshot_timeout_s: float = 5.0,
+        screenshot_stream_url: str = "",
+        screenshot_timestamp: bool = False,
+    ) -> None:
         """Initialize.
 
         Args:
@@ -166,8 +201,14 @@ class FFmpegRecorder:
                 /api/frame.jpeg): much faster than an RTSP grab. FFmpeg on
                 stream_url is the fallback when it fails.
             snapshot_timeout_s: Timeout for one snapshot_url request.
+            screenshot_stream_url: RTSP stream for the FFmpeg screenshot grab;
+                empty = stream_url.
+            screenshot_timestamp: Print the date and time on each screenshot
+                (for a source without the camera clock, e.g. raw_video).
         """
         self.stream_url = stream_url
+        self.screenshot_stream_url = screenshot_stream_url or stream_url
+        self.screenshot_timestamp = screenshot_timestamp
         self.snapshot_url = snapshot_url
         self.snapshot_timeout_s = snapshot_timeout_s
         self._current: _Recording | None = None
@@ -182,14 +223,17 @@ class FFmpegRecorder:
         """
         tmp_path = output_path.with_name(f".{output_path.name}")
         try:
+            fetched = False
             if self.snapshot_url:
                 try:
                     self._fetch_snapshot(tmp_path)
-                    os.replace(tmp_path, output_path)
-                    return
+                    fetched = True
                 except (OSError, ValueError) as e:
                     LOGGER.warning(f"Snapshot from {self.snapshot_url} failed ({e}); grabbing with ffmpeg instead")
-            self._grab_with_ffmpeg(tmp_path)
+            if not fetched:
+                self._grab_with_ffmpeg(tmp_path)
+            if self.screenshot_timestamp:
+                stamp_datetime(tmp_path, datetime.now())
             os.replace(tmp_path, output_path)
         finally:
             tmp_path.unlink(missing_ok=True)
@@ -214,7 +258,7 @@ class FFmpegRecorder:
             [
                 "ffmpeg", "-y", "-nostdin",
                 "-rtsp_transport", "tcp",
-                "-i", self.stream_url,
+                "-i", self.screenshot_stream_url,
                 "-vframes", "1",
                 "-q:v", "5",
                 str(output_path),

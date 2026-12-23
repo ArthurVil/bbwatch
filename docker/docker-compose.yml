@@ -117,9 +117,13 @@ services:
       # of AlertConfig's localhost default.
       - BBWATCH_ALERTS__STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/babycam
       # Screenshots straight from go2rtc (~0.5 s instead of ~3.5 s for an
-      # ffmpeg RTSP grab; ffmpeg stays the fallback). Only used when
+      # ffmpeg RTSP grab; ffmpeg stays the fallback), from the plain camera
+      # (raw_video): no overlay or alert tint on the picture. Only used when
       # screenshots are on (alerts.actions.screenshot, e.g. home mode).
-      - BBWATCH_ALERTS__SNAPSHOT_URL=http://${RPI_HOST:-127.0.0.1}:1984/api/frame.jpeg?src=babycam
+      - BBWATCH_ALERTS__SNAPSHOT_URL=http://${RPI_HOST:-127.0.0.1}:1984/api/frame.jpeg?src=raw_video
+      - BBWATCH_ALERTS__SCREENSHOT_STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/raw_video
+      # raw_video has no camera clock: bbwatch prints the date and time instead
+      - BBWATCH_ALERTS__SCREENSHOT_TIMESTAMP=true
       # Stream watchdog: reports viewer disconnects and a frozen babycam
       # video (bbwatch restarted without go2rtc). go2rtc runs on the host,
       # so its API is on RPI_HOST, not the image default http://go2rtc:1984.

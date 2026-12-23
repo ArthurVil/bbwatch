@@ -164,8 +164,14 @@ before anyone can unplug the Pi. Baby mode is unchanged; the mode is one line in
 | Destination | local | both (kept on the SD card and uploaded) |
 | Uploader | timer, every minute | `bbwatch-upload-watch.service`, ~1 s after each file |
 
-Screenshots come from go2rtc's `/api/frame.jpeg` (`alerts.snapshot_url`, about
-0.5 s; an ffmpeg RTSP grab took 3.5 s), with ffmpeg as the fallback. Measured on
+Screenshots come from the plain camera stream (`raw_video`: no overlay, no
+alert tint, true colours) through go2rtc's `/api/frame.jpeg`
+(`alerts.snapshot_url`, 1-2 s: it waits for the next full frame, sent every
+2 s; an ffmpeg RTSP grab took 3.5 s), with ffmpeg on
+`alerts.screenshot_stream_url` as the fallback. That stream has no camera
+clock, so bbwatch prints the date and time top left
+(`alerts.screenshot_timestamp`, same format as the camera clock). Clips keep
+the babycam stream because it carries the microphone (sound in AAC). Measured on
 the Pi: a small file takes about 4 s to upload, so a screenshot is in Drive
 about 6 s after the movement starts.
 
