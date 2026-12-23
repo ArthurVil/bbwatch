@@ -1,0 +1,31 @@
+# Instant upload of the bbwatch outbox to Google Drive (home-watch mode):
+# each screenshot/clip goes up within ~1 s of being saved, instead of waiting
+# for bbwatch-upload.timer's next minute. Replaces the timer while enabled.
+#
+#   sudo cp deploy/bbwatch-upload-watch.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl disable --now bbwatch-upload.timer
+#   sudo systemctl enable --now bbwatch-upload-watch.service
+# Back to the timer:
+#   sudo systemctl disable --now bbwatch-upload-watch.service
+#   sudo systemctl enable --now bbwatch-upload.timer
+# (Conflicts= below also stops the other one if both are started.)
+[Unit]
+Description=Upload bbwatch clips and screenshots to Google Drive as soon as they are saved (rclone)
+After=network-online.target
+Wants=network-online.target
+# Never two uploaders moving the same files
+Conflicts=bbwatch-upload.timer bbwatch-upload.service
+
+[Service]
+Type=simple
+# The user whose ~/.config/rclone/rclone.conf holds the gdrive: remote
+User=kanai
+Environment=BBWATCH_DATA_DIR=/home/kanai/bbwatch/data
+Environment=BBWATCH_UPLOAD_REMOTE=gdrive:bbwatch
+ExecStart=/home/kanai/bbwatch/deploy/bbwatch-upload.sh --watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

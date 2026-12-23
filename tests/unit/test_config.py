@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from bbwatch.config import (
+    AlertActionsConfig,
     AlertConfig,
     AudioConfig,
     BBWatchConfig,
@@ -307,3 +308,21 @@ class TestStreamHealthClockConfig:
 def test_shipped_config_records_activity():
     cfg = BBWatchConfig.from_yaml(Path(__file__).parents[2] / "config.yaml")
     assert cfg.activity.enabled is True and cfg.activity.interval_s == 0.5
+
+
+
+class TestScreenshotSettings:
+    @pytest.mark.parametrize("interval", [0.5, -1, 4000])
+    def test_bad_screenshot_interval_rejected(self, interval: float) -> None:
+        with pytest.raises(ValidationError):
+            AlertActionsConfig(screenshot_interval_s=interval)
+
+    def test_screenshot_interval_defaults_off(self) -> None:
+        assert AlertActionsConfig().screenshot_interval_s == 0.0
+        assert AlertActionsConfig(screenshot_interval_s=2).screenshot_interval_s == 2.0
+
+    def test_snapshot_url_must_be_http(self) -> None:
+        assert AlertConfig().snapshot_url == ""
+        with pytest.raises(ValidationError):
+            AlertConfig(snapshot_url="rtsp://x/frame.jpeg")
+        assert AlertConfig(snapshot_url="http://h:1984/api/frame.jpeg?src=babycam").snapshot_url

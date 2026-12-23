@@ -14,9 +14,11 @@ promotes those on startup.
 """
 
 import logging
+import os
 import signal
 import subprocess
 import threading
+import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -27,6 +29,10 @@ LOGGER = logging.getLogger(__name__)
 
 # Called with the final path once a clip is complete and renamed into place.
 OnSaved = Callable[[Path], None]
+
+JPEG_MAGIC = b"\xff\xd8"
+# A 1280x720 frame is ~70-130 kB; anything far bigger is not a snapshot.
+MAX_SNAPSHOT_BYTES = 10 * 1024 * 1024
 
 PART_SUFFIX = ".part"
 
@@ -102,7 +108,7 @@ class Recorder(Protocol):
     """Protocol for capturing frames and recording video clips."""
 
     def capture_frame(self, output_path: Path) -> None:
-        """Capture a single frame to JPEG.
+        """Capture a single frame to JPEG; the file appears only once complete.
 
         Raises:
             subprocess.TimeoutExpired: Capture took too long.
@@ -151,13 +157,59 @@ class _Recording:
 class FFmpegRecorder:
     """Records video from an RTSP stream via FFmpeg subprocesses."""
 
-    def __init__(self, stream_url: str) -> None:
+    def __init__(self, stream_url: str, snapshot_url: str = "", snapshot_timeout_s: float = 5.0) -> None:
+        """Initialize.
+
+        Args:
+            stream_url: RTSP stream for clips (and screenshots without snapshot_url).
+            snapshot_url: Optional HTTP URL returning one JPEG (go2rtc's
+                /api/frame.jpeg): much faster than an RTSP grab. FFmpeg on
+                stream_url is the fallback when it fails.
+            snapshot_timeout_s: Timeout for one snapshot_url request.
+        """
         self.stream_url = stream_url
+        self.snapshot_url = snapshot_url
+        self.snapshot_timeout_s = snapshot_timeout_s
         self._current: _Recording | None = None
         self._lock = threading.Lock()
         self._last_error: str | None = None
 
     def capture_frame(self, output_path: Path) -> None:
+        """Save one JPEG at output_path, appearing there only once complete.
+
+        It is written to a hidden ``.<name>`` file first and renamed into
+        place, so the uploader never sees a half-written screenshot.
+        """
+        tmp_path = output_path.with_name(f".{output_path.name}")
+        try:
+            if self.snapshot_url:
+                try:
+                    self._fetch_snapshot(tmp_path)
+                    os.replace(tmp_path, output_path)
+                    return
+                except (OSError, ValueError) as e:
+                    LOGGER.warning(f"Snapshot from {self.snapshot_url} failed ({e}); grabbing with ffmpeg instead")
+            self._grab_with_ffmpeg(tmp_path)
+            os.replace(tmp_path, output_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    def _fetch_snapshot(self, path: Path) -> None:
+        """Fetch one JPEG from snapshot_url into path.
+
+        Raises:
+            OSError: Unreachable, timeout (URLError and TimeoutError are OSErrors).
+            ValueError: Not a 200 response or not a JPEG.
+        """
+        with urllib.request.urlopen(self.snapshot_url, timeout=self.snapshot_timeout_s) as response:
+            data = response.read(MAX_SNAPSHOT_BYTES + 1)
+            if response.status != 200:
+                raise ValueError(f"HTTP {response.status}")
+        if not data.startswith(JPEG_MAGIC) or len(data) > MAX_SNAPSHOT_BYTES:
+            raise ValueError(f"not a JPEG ({len(data)} bytes)")
+        path.write_bytes(data)
+
+    def _grab_with_ffmpeg(self, output_path: Path) -> None:
         proc = subprocess.Popen(
             [
                 "ffmpeg", "-y", "-nostdin",

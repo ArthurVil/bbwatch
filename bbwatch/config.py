@@ -95,8 +95,19 @@ class AlertActionsConfig(StrictModel):
     """
 
     screenshot: bool = Field(default=False)  # one JPEG when the alert triggers
+    # With screenshot on: one more JPEG every N seconds while the alert stays
+    # on (home-watch mode: a moving intruder keeps the alert on). 0 = only the
+    # one at trigger. At least 1 s otherwise.
+    screenshot_interval_s: float = Field(default=0.0, ge=0.0, le=3600.0)
     clip: bool = Field(default=False)  # record until the alert clears
     destination: AlertDestination = Field(default=AlertDestination.LOCAL)
+
+    @field_validator("screenshot_interval_s")
+    @classmethod
+    def interval_off_or_at_least_1s(cls, v: float) -> float:
+        if 0.0 < v < 1.0:
+            raise ValueError("screenshot_interval_s must be 0 (off) or at least 1 s")
+        return v
 
 
 class AlertConfig(StrictModel):
@@ -135,6 +146,11 @@ class AlertConfig(StrictModel):
 
     # Video stream for recording/screenshots (RTSP URL)
     stream_url: str = Field(default="rtsp://localhost:8554/babycam")
+    # Optional faster screenshot source: an HTTP URL returning one JPEG, e.g.
+    # go2rtc's http://<host>:1984/api/frame.jpeg?src=babycam (~0.5 s instead
+    # of ~3.5 s for an ffmpeg RTSP grab). Empty = ffmpeg on stream_url. Falls
+    # back to ffmpeg when the URL fails.
+    snapshot_url: str = Field(default="")
 
     # Output directories
     clips_dir: Path = Field(default=Path("clips"))
@@ -160,6 +176,13 @@ class AlertConfig(StrictModel):
     # that clock stops when the picture freezes, the overlay's doesn't, and
     # stream_health's picture check needs the camera clock alone.
     overlay_clock: bool = Field(default=True)
+
+    @field_validator("snapshot_url")
+    @classmethod
+    def snapshot_url_is_http(cls, v: str) -> str:
+        if v and not v.startswith(("http://", "https://")):
+            raise ValueError("snapshot_url must be empty or an http(s) URL")
+        return v
 
     @field_validator("trigger_low")
     @classmethod

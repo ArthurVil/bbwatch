@@ -3,7 +3,8 @@
 ``AlertManager`` only decides *when* an alert is on; ``AlertActions`` decides
 *what happens* then, from ``alerts.actions`` in config.yaml:
 
-- ``screenshot``: one JPEG when the alert triggers
+- ``screenshot``: one JPEG when the alert triggers, plus one every
+  ``screenshot_interval_s`` while it stays on (0 = only the first)
 - ``clip``: record from trigger until the alert clears, at least
   ``record_min_s`` and capped at ``record_max_s`` per file (rolls over)
 - ``destination``: where both go — ``local`` (data/clips, data/screenshots),
@@ -38,11 +39,20 @@ SCREENSHOTS = "screenshots"
 
 
 def _dated_path(base_dir: Path, suffix: str) -> Path:
-    """Output path grouped by day: ``base_dir/YYYY-MM-DD/HHMMSS<suffix>``."""
+    """Output path grouped by day: ``base_dir/YYYY-MM-DD/HHMMSS<suffix>``.
+
+    A name already taken in that second gets ``-2``, ``-3``... appended.
+    """
     now = datetime.now()
     day_dir = base_dir / now.strftime("%Y-%m-%d")
     day_dir.mkdir(parents=True, exist_ok=True)
-    return day_dir / f"{now.strftime('%H%M%S')}{suffix}"
+    stem = now.strftime("%H%M%S")
+    path = day_dir / f"{stem}{suffix}"
+    n = 2
+    while path.exists():
+        path = day_dir / f"{stem}-{n}{suffix}"
+        n += 1
+    return path
 
 
 class AlertActions:
@@ -70,12 +80,20 @@ class AlertActions:
         )
         self._recorder: Recorder | None = None
         if self.actions.clip or self.actions.screenshot:
-            self._recorder = recorder if recorder is not None else FFmpegRecorder(config.stream_url)
+            self._recorder = (
+                recorder
+                if recorder is not None
+                else FFmpegRecorder(config.stream_url, snapshot_url=config.snapshot_url)
+            )
 
         self._last_record_attempt = float("-inf")
         self._clip_started_at = float("-inf")
         # Set when the alert clears before record_min_s: stop the clip then
         self._stop_due_at: float | None = None
+        self._last_shot_at = float("-inf")
+        # Shared with the screenshot thread: set here before it starts, cleared
+        # by it when done (a plain bool, atomic). At most one grab at a time.
+        self._shot_in_flight = False
 
         if self.actions.clip:
             # Clips interrupted by a crash or restart, in either location
@@ -86,7 +104,9 @@ class AlertActions:
 
     def describe(self) -> str:
         """One-line summary of the active actions, for the startup log."""
-        enabled = [name for name, on in ((SCREENSHOTS, self.actions.screenshot), (CLIPS, self.actions.clip)) if on]
+        interval = self.actions.screenshot_interval_s
+        shots = f"{SCREENSHOTS} (every {interval:g} s while on)" if interval > 0 else SCREENSHOTS
+        enabled = [name for name, on in ((shots, self.actions.screenshot), (CLIPS, self.actions.clip)) if on]
         if not enabled:
             return "overlay only (no screenshots, no clips)"
         return f"overlay + {' + '.join(enabled)} -> {self.actions.destination.value}"
@@ -103,14 +123,17 @@ class AlertActions:
     def on_trigger(self, now: float) -> None:
         """The alert just turned on (from idle or cooldown)."""
         if self.actions.screenshot:
-            threading.Thread(target=self._take_screenshot, name="AlertScreenshot", daemon=True).start()
+            self._start_screenshot(now)
         if self.actions.clip:
             # Re-triggered before a short clip's minimum length ran out: keep it going
             self._stop_due_at = None
             self._ensure_recording(now)
 
     def on_active(self, now: float) -> None:
-        """The alert is still on: roll over a clip that hit record_max_s (or failed)."""
+        """The alert is still on: next periodic screenshot; roll over a clip that hit record_max_s (or failed)."""
+        interval = self.actions.screenshot_interval_s
+        if self.actions.screenshot and interval > 0 and now - self._last_shot_at >= interval:
+            self._start_screenshot(now)
         if self.actions.clip:
             self._ensure_recording(now)
 
@@ -158,12 +181,26 @@ class AlertActions:
         except FileNotFoundError as e:
             LOGGER.error(f"Recording failed (ffmpeg not found): {e}")
 
+    def _start_screenshot(self, now: float) -> None:
+        """Grab a screenshot in the background unless one is still being taken."""
+        if self._shot_in_flight:
+            return
+        self._shot_in_flight = True
+        self._last_shot_at = now
+        threading.Thread(target=self._take_screenshot, name="AlertScreenshot", daemon=True).start()
+
     def _take_screenshot(self) -> None:
+        try:
+            self._capture_screenshot()
+        finally:
+            self._shot_in_flight = False
+
+    def _capture_screenshot(self) -> None:
         assert self._recorder is not None
         output_path = _dated_path(self._screenshots_dir, ".jpg")
         try:
             self._recorder.capture_frame(output_path)
-        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError) as e:
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as e:
             LOGGER.error(f"Screenshot failed: {type(e).__name__}: {e}")
             return
         LOGGER.info(f"Screenshot saved: {output_path}")
