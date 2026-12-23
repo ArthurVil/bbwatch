@@ -22,8 +22,12 @@ STABLE_RUN_S = 60.0
 # instead of giving up (the source, e.g. go2rtc, usually comes back).
 BACKOFF_RESTART_S = 30.0
 # RTSP read timeout (microseconds): a stalled stream makes FFmpeg exit, so
-# the monitor restarts it, instead of waiting for data forever.
-RTSP_TIMEOUT_US = 5_000_000
+# the monitor restarts it, instead of waiting for data forever. It must
+# outlast go2rtc starting the babycam stream on demand (overlay pipe, first
+# camera keyframe, mic): that takes 4.5-6 s on the Pi, so with 5 s every
+# reconnect timed out before the stream was ready and sound stayed off for
+# good once the stream had stopped with no other viewer holding it.
+RTSP_TIMEOUT_US = 15_000_000
 
 
 class AudioCapture:
