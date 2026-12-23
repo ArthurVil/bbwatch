@@ -99,7 +99,7 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 - `docker/Dockerfile.dev` — x86_64 dev image (used for CI and local testing)
 - `docker/Dockerfile.rpi` — ARM64 cross-compiled image for Raspberry Pi deployment
 - `docker/docker-compose.yml` — full stack: `bbwatch` + `go2rtc` services; reads `HOST_VIDEO_DEVICE` and `HOST_AUDIO_SOURCE` from `config.yaml` via Makefile
-- `deploy/go2rtc-host.yaml` — production go2rtc config; **`-framerate N` of the overlay pipe input in this file must match `alerts.overlay_fps` in `config.yaml`** (currently 10) or the overlay stream will drift
+- `deploy/go2rtc-host.yaml` — production go2rtc config (copied by hand to `/etc/go2rtc.yaml`); `-framerate N` of the overlay pipe input should match `alerts.overlay_fps` in `config.yaml` (currently 10). The babycam filter matches camera and overlay frames by arrival time (`settb=AVTB,setpts=RTCTIME-RTCSTART` on both inputs) — never by frame count, which drifted and stalled the camera read (`tests/unit/test_go2rtc_host_config.py`)
 
 ### Key constraints
 
