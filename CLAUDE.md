@@ -52,7 +52,7 @@ USB Mic → FFmpeg/SlidingWindowCapture → WAV segments (disk)
                                        AlertActions (alerts.actions, chosen at startup; default: overlay only)
                                               ↓  screenshot / clip via FFmpegRecorder → data/<kind>/YYYY-MM-DD/
                                               ↓  destination cloud|both → data/outbox/<kind>/
-                                              ↓  (host, opt-in: deploy/bbwatch-upload.timer)
+                                              ↓  (host, opt-in: deploy/bbwatch-upload.timer, or bbwatch-upload-watch.service within ~1 s)
                                        rclone move data/outbox → Google Drive
 USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
                ↓
@@ -73,8 +73,8 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 | `capture.py` | `SlidingWindowCapture` — records overlapping WAV segments via FFmpeg or ALSA |
 | `detector.py` | `SegmentHandler` (watchdog event handler) + DSP pipeline: Butterworth bandpass → RMS → `DetectionResult` |
 | `alert.py` | `AlertManager` — hysteresis state machine (trigger_high / trigger_low + cooldown); passes trigger/active/clear events to `AlertActions`; `heartbeat()` refreshes `status.json` liveness independent of audio activity so camera-only deployments don't read as unhealthy |
-| `actions.py` | `AlertActions` — the alert side effects from `alerts.actions` (screenshot, clip, destination local/cloud/both), fixed at startup; creates no recorder when both are off |
-| `recording.py` | `Recorder` Protocol + `FFmpegRecorder` — captures frames/clips from the RTSP stream; `FrameGrabber` Protocol + `FFmpegFrameGrabber` — one small grey frame in memory |
+| `actions.py` | `AlertActions` — the alert side effects from `alerts.actions` (screenshot at trigger + every `screenshot_interval_s` while on, clip, destination local/cloud/both), fixed at startup; creates no recorder when both are off |
+| `recording.py` | `Recorder` Protocol + `FFmpegRecorder` — captures frames/clips from the RTSP stream (screenshots from go2rtc's `/api/frame.jpeg` when `alerts.snapshot_url` is set, written atomically); `FrameGrabber` Protocol + `FFmpegFrameGrabber` — one small grey frame in memory |
 | `motion.py` | `MotionDetector` — background thread reading RTSP/V4L2 frames, computes changed-pixel ratio; optional `zoom`/`offset_x`/`offset_y` crop the analysis ROI (before downscale) to raise effective sensitivity without affecting the streamed video |
 | `overlay_generator.py` | `OverlayGenerator` — background thread rendering frames with OpenCV into a named pipe at `overlay_fps` |
 | `overlay.py` | `OverlayController` — legacy file-symlink overlay (static images); still used for health-check status |
@@ -98,6 +98,7 @@ USB Cam → go2rtc ← overlay pipe ← OverlayGenerator ← MotionDetector
 
 - `docker/Dockerfile.dev` — x86_64 dev image (used for CI and local testing)
 - `docker/Dockerfile.rpi` — ARM64 cross-compiled image for Raspberry Pi deployment
+- `docker/mode-{baby,home}.env` — monitoring mode, picked by `BBWATCH_MODE` in `docker/.env` (default baby = no overrides; home = screenshots every 2 s + 30 s clips to Google Drive on every alert)
 - `docker/docker-compose.yml` — full stack: `bbwatch` + `go2rtc` services; reads `HOST_VIDEO_DEVICE` and `HOST_AUDIO_SOURCE` from `config.yaml` via Makefile
 - `deploy/go2rtc-host.yaml` — production go2rtc config (copied by hand to `/etc/go2rtc.yaml`); `-framerate N` of the overlay pipe input should match `alerts.overlay_fps` in `config.yaml` (currently 10). The babycam filter matches camera and overlay frames by arrival time (`settb=AVTB,setpts=RTCTIME-RTCSTART` on both inputs) — never by frame count, which drifted and stalled the camera read (`tests/unit/test_go2rtc_host_config.py`)
 

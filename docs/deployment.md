@@ -149,6 +149,51 @@ Drive-side retention is not managed — delete old days from Drive yourself.
 Do not point bbwatch at an `rclone mount` instead: writing live recordings to a
 FUSE-mounted Drive loses footage whenever the network drops.
 
+### Home-watch mode (house empty)
+
+A second monitoring mode for when nobody is home: every alert (motion or sound)
+saves screenshots and short clips and gets them to Google Drive within seconds,
+before anyone can unplug the Pi. Baby mode is unchanged; the mode is one line in
+`docker/.env`.
+
+| | baby (default) | home |
+|---|---|---|
+| Overrides | none (`docker/mode-baby.env`) | `docker/mode-home.env` |
+| Screenshots | off | at trigger, then every 2 s while the alert stays on |
+| Clips | off | yes, cut every 30 s (`record_max_s`) so each uploads during the event |
+| Destination | local | both (kept on the SD card and uploaded) |
+| Uploader | timer, every minute | `bbwatch-upload-watch.service`, ~1 s after each file |
+
+Screenshots come from go2rtc's `/api/frame.jpeg` (`alerts.snapshot_url`, about
+0.5 s; an ffmpeg RTSP grab took 3.5 s), with ffmpeg as the fallback. Measured on
+the Pi: a small file takes about 4 s to upload, so a screenshot is in Drive
+about 6 s after the movement starts.
+
+Switch to home mode (the rclone remote from the section above must work):
+
+```bash
+# 1. instant uploader instead of the 1-minute timer (sudo, once)
+sudo cp deploy/bbwatch-upload-watch.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl disable --now bbwatch-upload.timer
+sudo systemctl enable --now bbwatch-upload-watch.service
+# 2. bbwatch in home mode
+echo BBWATCH_MODE=home >> docker/.env
+docker compose -f docker/docker-compose.yml up -d bbwatch
+docker logs docker-bbwatch-1 2>&1 | grep "Alert actions"
+#   -> Alert actions: overlay + screenshots (every 2 s while on) + clips -> both
+```
+
+Back to baby mode: delete the `BBWATCH_MODE=home` line from `docker/.env`, run
+the same `docker compose ... up -d bbwatch`, and if you want the timer back,
+`sudo systemctl disable --now bbwatch-upload-watch.service && sudo systemctl
+enable --now bbwatch-upload.timer` (the watch service is harmless in baby mode:
+the outbox stays empty).
+
+Check it: `journalctl -u bbwatch-upload-watch -f` shows each upload, and
+`rclone lsl gdrive:bbwatch/screenshots`. If the internet is down, files wait in
+`data/outbox/` and go up when it is back (retries back off to once a minute).
+
 ## 6. Night Image Profile (USB IR camera)
 
 The USB camera switches to IR (grayscale) by itself in the dark. Its default

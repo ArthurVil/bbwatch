@@ -19,7 +19,8 @@ appliance. `<PI_IP>` is the Pi's LAN address and `<user>` its login user.
 | Camera clock template | read in place by go2rtc | `deploy/camera-clock.txt` | no |
 | babycam audio wrapper | read in place by go2rtc | `deploy/babycam-audio.sh` | no |
 | Night image profile | `/etc/systemd/system/bbwatch-camtune.service` | `deploy/bbwatch-camtune.{service,sh}` | yes |
-| Google Drive upload (opt-in) | `/etc/systemd/system/bbwatch-upload.{service,timer}` | `deploy/bbwatch-upload.*` | yes |
+| Google Drive upload (opt-in) | `/etc/systemd/system/bbwatch-upload.{service,timer}`, or `bbwatch-upload-watch.service` for home-watch mode | `deploy/bbwatch-upload*` | yes |
+| Monitoring mode (baby/home) | `BBWATCH_MODE` in `docker/.env` | `docker/mode-*.env` | no |
 | rclone remote `gdrive:` | `~/.config/rclone/rclone.conf` | — (secret, never in git) | no |
 | bbwatch container | Docker, repo bind-mounted at `/app` | `docker/docker-compose.yml`, `docker/Dockerfile.rpi` | no (docker group) |
 | Compose settings | `docker/.env` (untracked) | see §5 | no |
