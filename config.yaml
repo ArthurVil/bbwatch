@@ -35,6 +35,7 @@ alerts:
   # edit, then `make restart`.
   actions:
     screenshot: false               # One JPEG when an alert triggers
+    screenshot_interval_s: 0        # ...and one more every N s while it stays on (0 = only the first)
     clip: false                     # Record from trigger until the alert clears (record_min_s..record_max_s)
     destination: local              # local: data/clips + data/screenshots, kept on the SD card
                                     # cloud: data/outbox, moved to Google Drive by the host timer (deploy/)
