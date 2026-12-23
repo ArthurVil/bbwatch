@@ -83,7 +83,11 @@ class AlertActions:
             self._recorder = (
                 recorder
                 if recorder is not None
-                else FFmpegRecorder(config.stream_url, snapshot_url=config.snapshot_url)
+                else FFmpegRecorder(
+                    config.stream_url,
+                    snapshot_url=config.snapshot_url,
+                    screenshot_stream_url=config.screenshot_stream_url,
+                )
             )
 
         self._last_record_attempt = float("-inf")

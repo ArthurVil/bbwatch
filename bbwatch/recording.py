@@ -157,7 +157,13 @@ class _Recording:
 class FFmpegRecorder:
     """Records video from an RTSP stream via FFmpeg subprocesses."""
 
-    def __init__(self, stream_url: str, snapshot_url: str = "", snapshot_timeout_s: float = 5.0) -> None:
+    def __init__(
+        self,
+        stream_url: str,
+        snapshot_url: str = "",
+        snapshot_timeout_s: float = 5.0,
+        screenshot_stream_url: str = "",
+    ) -> None:
         """Initialize.
 
         Args:
@@ -166,8 +172,11 @@ class FFmpegRecorder:
                 /api/frame.jpeg): much faster than an RTSP grab. FFmpeg on
                 stream_url is the fallback when it fails.
             snapshot_timeout_s: Timeout for one snapshot_url request.
+            screenshot_stream_url: RTSP stream for the FFmpeg screenshot grab;
+                empty = stream_url.
         """
         self.stream_url = stream_url
+        self.screenshot_stream_url = screenshot_stream_url or stream_url
         self.snapshot_url = snapshot_url
         self.snapshot_timeout_s = snapshot_timeout_s
         self._current: _Recording | None = None
@@ -214,7 +223,7 @@ class FFmpegRecorder:
             [
                 "ffmpeg", "-y", "-nostdin",
                 "-rtsp_transport", "tcp",
-                "-i", self.stream_url,
+                "-i", self.screenshot_stream_url,
                 "-vframes", "1",
                 "-q:v", "5",
                 str(output_path),

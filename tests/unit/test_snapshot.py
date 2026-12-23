@@ -107,3 +107,42 @@ class TestAtomicWrite:
         ):
             FFmpegRecorder("rtsp://cam").capture_frame(shot)
         assert list(shot.parent.iterdir()) == []
+
+
+class _FakePopen:
+    """Records the ffmpeg command and writes its output file (the last argument)."""
+
+    calls: list[list[str]] = []
+
+    def __init__(self, cmd: list[str], **kwargs: object) -> None:
+        _FakePopen.calls.append(cmd)
+        Path(cmd[-1]).write_bytes(FFMPEG_JPEG)
+        self.returncode = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+
+class TestScreenshotStream:
+    @pytest.fixture(autouse=True)
+    def _fake_ffmpeg(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _FakePopen.calls = []
+        monkeypatch.setattr("bbwatch.recording.subprocess.Popen", _FakePopen)
+
+    def grabbed_url(self) -> str:
+        cmd = _FakePopen.calls[0]
+        return cmd[cmd.index("-i") + 1]
+
+    def test_ffmpeg_grab_uses_the_screenshot_stream(self, shot: Path) -> None:
+        FFmpegRecorder("rtsp://h/babycam", screenshot_stream_url="rtsp://h/raw_video").capture_frame(shot)
+        assert self.grabbed_url() == "rtsp://h/raw_video"
+        assert shot.read_bytes() == FFMPEG_JPEG
+
+    def test_defaults_to_the_clip_stream(self, shot: Path) -> None:
+        FFmpegRecorder("rtsp://h/babycam").capture_frame(shot)
+        assert self.grabbed_url() == "rtsp://h/babycam"
+
+    def test_clips_keep_the_clip_stream(self, tmp_path: Path) -> None:
+        recorder = FFmpegRecorder("rtsp://h/babycam", screenshot_stream_url="rtsp://h/raw_video")
+        cmd = recorder.build_command(tmp_path / ".a.mp4.part", 30)
+        assert cmd[cmd.index("-i") + 1] == "rtsp://h/babycam"  # the one with the mic audio

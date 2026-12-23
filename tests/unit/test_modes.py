@@ -45,3 +45,11 @@ def test_home_mode_turns_on_screenshots_and_clips_to_drive(monkeypatch: pytest.M
 def test_compose_picks_the_mode_file_with_baby_as_default() -> None:
     compose = (ROOT / "docker" / "docker-compose.yml").read_text()
     assert "- mode-${BBWATCH_MODE:-baby}.env" in compose
+
+
+def test_screenshots_come_from_the_plain_camera_without_overlay() -> None:
+    compose = (ROOT / "docker" / "docker-compose.yml").read_text()
+    assert "BBWATCH_ALERTS__SNAPSHOT_URL=http://${RPI_HOST:-127.0.0.1}:1984/api/frame.jpeg?src=raw_video" in compose
+    assert "BBWATCH_ALERTS__SCREENSHOT_STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/raw_video" in compose
+    # clips keep the composited stream: it carries the mic audio
+    assert "BBWATCH_ALERTS__STREAM_URL=rtsp://${RPI_HOST:-127.0.0.1}:8554/babycam" in compose
