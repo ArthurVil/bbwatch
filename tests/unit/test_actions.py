@@ -1,11 +1,14 @@
 """Unit tests for AlertActions: alert side effects chosen at startup."""
 
+import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from bbwatch import actions as actions_module
 from bbwatch.actions import AlertActions
 from bbwatch.alert import AlertManager, AlertState
 from bbwatch.config import AlertActionsConfig, AlertConfig, AlertDestination, BBWatchConfig
@@ -186,3 +189,86 @@ class TestFailures:
         missing = tmp_path / "clips" / "2026-11-17" / "gone.mp4"
         actions._link_clip_to_outbox(missing)  # must not raise
         assert files(tmp_path / "outbox") == []
+
+
+class BlockingRecorder(FileWritingRecorder):
+    """capture_frame waits for `release`, to hold a screenshot in flight."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def capture_frame(self, output_path: Path) -> None:
+        self.release.wait(2.0)
+        super().capture_frame(output_path)
+
+
+class TestPeriodicScreenshots:
+    def make(self, tmp_path: Path, recorder: MockRecorder, interval: float) -> AlertActions:
+        return AlertActions(
+            make_config(tmp_path, screenshot=True, screenshot_interval_s=interval), recorder=recorder
+        )
+
+    def test_one_every_interval_while_the_alert_stays_on(self, tmp_path: Path) -> None:
+        recorder = FileWritingRecorder()
+        actions = self.make(tmp_path, recorder, interval=2.0)
+
+        actions.on_trigger(100.0)
+        assert wait_for(lambda: len(recorder.capture_frame_calls) == 1 and not actions._shot_in_flight)
+        actions.on_active(101.0)  # too soon
+        actions.on_active(102.0)
+        assert wait_for(lambda: len(recorder.capture_frame_calls) == 2 and not actions._shot_in_flight)
+        actions.on_active(103.9)
+        actions.on_active(104.0)
+        assert wait_for(lambda: len(recorder.capture_frame_calls) == 3)
+        assert len(set(recorder.capture_frame_calls)) == 3  # never overwrites a previous one
+
+    def test_interval_zero_keeps_one_screenshot_per_alert(self, tmp_path: Path) -> None:
+        recorder = FileWritingRecorder()
+        actions = self.make(tmp_path, recorder, interval=0.0)
+
+        actions.on_trigger(100.0)
+        assert wait_for(lambda: not actions._shot_in_flight)
+        actions.on_active(500.0)
+        time.sleep(0.05)
+        assert len(recorder.capture_frame_calls) == 1
+
+    def test_slow_grab_is_not_stacked(self, tmp_path: Path) -> None:
+        recorder = BlockingRecorder()
+        actions = self.make(tmp_path, recorder, interval=1.0)
+
+        actions.on_trigger(100.0)
+        actions.on_active(105.0)  # first grab still running: skipped
+        recorder.release.set()
+        assert wait_for(lambda: len(recorder.capture_frame_calls) == 1 and not actions._shot_in_flight)
+        time.sleep(0.05)
+        assert len(recorder.capture_frame_calls) == 1
+
+    def test_failed_grab_frees_the_next_one(self, tmp_path: Path) -> None:
+        recorder = MagicMock()
+        recorder.capture_frame.side_effect = OSError("disk full")
+        actions = self.make(tmp_path, recorder, interval=1.0)
+
+        actions.on_trigger(100.0)
+        assert wait_for(lambda: recorder.capture_frame.call_count == 1 and not actions._shot_in_flight)
+        actions.on_active(101.0)
+        assert wait_for(lambda: recorder.capture_frame.call_count == 2)
+
+    def test_describe(self, tmp_path: Path) -> None:
+        actions = AlertActions(
+            make_config(tmp_path, screenshot=True, screenshot_interval_s=2, clip=True, destination="both"),
+            recorder=MockRecorder(),
+        )
+        assert actions.describe() == "overlay + screenshots (every 2 s while on) + clips -> both"
+
+
+class TestDatedPath:
+    def test_same_second_gets_a_suffix(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        fixed = datetime(2026, 12, 24, 10, 15, 0)
+        monkeypatch.setattr(actions_module, "datetime", type("D", (), {"now": staticmethod(lambda: fixed)}))
+        first = actions_module._dated_path(tmp_path, ".jpg")
+        first.write_bytes(b"1")
+        second = actions_module._dated_path(tmp_path, ".jpg")
+        second.write_bytes(b"2")
+        third = actions_module._dated_path(tmp_path, ".jpg")
+        assert [p.name for p in (first, second, third)] == ["101500.jpg", "101500-2.jpg", "101500-3.jpg"]
