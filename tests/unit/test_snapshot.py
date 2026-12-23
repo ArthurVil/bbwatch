@@ -1,0 +1,109 @@
+"""Unit tests for FFmpegRecorder.capture_frame: go2rtc snapshot, ffmpeg fallback, atomic write.
+
+The snapshot URL is served by a real local HTTP server; ffmpeg is replaced
+by patching ``_grab_with_ffmpeg``.
+"""
+
+import http.server
+import subprocess
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from bbwatch.recording import FFmpegRecorder
+
+JPEG = b"\xff\xd8\xff\xe0" + b"x" * 100
+FFMPEG_JPEG = b"\xff\xd8ffmpeg"
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    body = JPEG
+    status = 200
+
+    def do_GET(self) -> None:  # noqa: N802 (http.server API)
+        self.send_response(self.status)
+        self.send_header("Content-Type", "image/jpeg")
+        self.end_headers()
+        self.wfile.write(self.body)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def server() -> Iterator[tuple[str, type[_Handler]]]:
+    handler = type("Handler", (_Handler,), {})
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_port}/api/frame.jpeg?src=babycam", handler
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _fake_ffmpeg(self: FFmpegRecorder, output_path: Path) -> None:
+    output_path.write_bytes(FFMPEG_JPEG)
+
+
+def _failing_ffmpeg(self: FFmpegRecorder, output_path: Path) -> None:
+    output_path.write_bytes(b"half")
+    raise subprocess.CalledProcessError(1, "ffmpeg")
+
+
+@pytest.fixture
+def shot(tmp_path: Path) -> Path:
+    return tmp_path / "2026-12-24" / "101500.jpg"
+
+
+@pytest.fixture(autouse=True)
+def _day_dir(shot: Path) -> None:
+    shot.parent.mkdir(parents=True)
+
+
+class TestSnapshotUrl:
+    def test_saves_the_go2rtc_frame_without_running_ffmpeg(self, server, shot: Path) -> None:
+        url, _ = server
+        with patch.object(FFmpegRecorder, "_grab_with_ffmpeg", _failing_ffmpeg):
+            FFmpegRecorder("rtsp://unused", snapshot_url=url).capture_frame(shot)
+        assert shot.read_bytes() == JPEG
+        assert list(shot.parent.iterdir()) == [shot]  # no hidden temp file left
+
+    @pytest.mark.parametrize(("status", "body"), [(200, b"<html>not a jpeg"), (500, JPEG)])
+    def test_bad_answer_falls_back_to_ffmpeg(self, server, shot: Path, status: int, body: bytes, caplog) -> None:
+        url, handler = server
+        handler.status, handler.body = status, body
+        with patch.object(FFmpegRecorder, "_grab_with_ffmpeg", _fake_ffmpeg):
+            FFmpegRecorder("rtsp://unused", snapshot_url=url).capture_frame(shot)
+        assert shot.read_bytes() == FFMPEG_JPEG
+        assert "grabbing with ffmpeg instead" in caplog.text
+
+    def test_go2rtc_down_falls_back_to_ffmpeg(self, shot: Path) -> None:
+        url = "http://127.0.0.1:1/api/frame.jpeg?src=babycam"  # nothing listens on port 1
+        with patch.object(FFmpegRecorder, "_grab_with_ffmpeg", _fake_ffmpeg):
+            FFmpegRecorder("rtsp://unused", snapshot_url=url, snapshot_timeout_s=1).capture_frame(shot)
+        assert shot.read_bytes() == FFMPEG_JPEG
+
+
+class TestAtomicWrite:
+    def test_without_snapshot_url_ffmpeg_writes_a_hidden_file_then_renames(self, shot: Path) -> None:
+        seen: list[Path] = []
+
+        def grab(self: FFmpegRecorder, output_path: Path) -> None:
+            seen.append(output_path)
+            assert not shot.exists()  # the final name appears only when complete
+            output_path.write_bytes(FFMPEG_JPEG)
+
+        with patch.object(FFmpegRecorder, "_grab_with_ffmpeg", grab):
+            FFmpegRecorder("rtsp://cam").capture_frame(shot)
+        assert seen[0].name.startswith(".")
+        assert shot.read_bytes() == FFMPEG_JPEG
+
+    def test_ffmpeg_failure_raises_and_leaves_no_file(self, shot: Path) -> None:
+        with patch.object(FFmpegRecorder, "_grab_with_ffmpeg", _failing_ffmpeg), pytest.raises(
+            subprocess.CalledProcessError
+        ):
+            FFmpegRecorder("rtsp://cam").capture_frame(shot)
+        assert list(shot.parent.iterdir()) == []
