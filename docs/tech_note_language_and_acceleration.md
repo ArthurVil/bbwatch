@@ -198,6 +198,12 @@ knowing the ceiling isn't the IMX500 alone.
    `docs/latency.md`) was meant to close. A dedicated read-only audit
    (`workflow-verifier`, 2026-07-12) found three contributing issues, most
    likely first:
+   - **Root cause found 2026-12-23:** the babycam overlay filter matched
+     the camera against the overlay pipe's frame *count* (`-framerate`,
+     `setpts=PTS-STARTPTS`), and bbwatch writes ~9.98 fps, so the overlay
+     timeline fell ~6 s/hour behind and held camera frames back. Fixed by
+     matching both inputs by arrival time; details in the `babycam` comments
+     of `deploy/go2rtc-host.yaml`. The items below are the earlier analysis.
    - **`-fps_mode cfr` bounds frame *rate*, not wall-clock lag.** It
      resamples decoded frames to match a target PTS spacing by comparing
      frames to each other, not to real time — it has no way to detect or
